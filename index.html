@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080a12">
+  <title>India · Voxel Atlas</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="map" aria-label="Interactive voxel map of India"></main>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <header class="brand glass">
+    <span class="logo" aria-hidden="true"><i></i></span>
+    <div><h1>India</h1><p>Voxel Atlas</p></div>
+  </header>
+
+  <aside id="detail" class="glass" aria-label="Detail level">
+    <div class="tier"><span id="tier-name">Country</span><small id="tier-scale">&nbsp;</small></div>
+    <div class="meter"><div id="meter-fill"></div><div id="ticks"></div></div>
+  </aside>
+
+  <nav class="glass" aria-label="Map controls">
+    <button id="plus" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <button id="minus" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button id="reset" aria-label="Reset view" title="Reset view (0)">⌂</button>
+  </nav>
+
+  <div id="tooltip" class="glass card" role="tooltip">
+    <div class="row head"><span class="sw"></span><strong data-name></strong></div>
+    <div class="row"><span>Elevation</span><b data-elev></b></div>
+    <div class="row muted" data-coord></div>
+  </div>
+
+  <section id="inspector" class="glass card" aria-live="polite">
+    <button id="inspector-close" aria-label="Close">×</button>
+    <div class="tile-preview" aria-hidden="true"><i></i></div>
+    <div class="row head"><strong data-name></strong></div>
+    <div class="row"><span>Elevation</span><b data-elev></b></div>
+    <div class="row"><span>Resolution</span><b data-size></b></div>
+    <div class="row muted" data-coord></div>
+    <div class="soon">Population groups · coming soon</div>
+  </section>
+
+  <details id="legend" class="glass" open>
+    <summary>Land cover</summary>
+    <ul id="legend-list"></ul>
+  </details>
+
+  <footer><span>Drag to pan · Scroll to zoom · Click a voxel</span><small>NASA MODIS IGBP · Mapzen elevation · Natural Earth</small></footer>
+
+  <div id="status" role="status"><div class="spinner"></div><span>Loading terrain…</span></div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
