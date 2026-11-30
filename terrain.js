@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import asia from './asia.json';
 
 // World units: one level-0 cell = 1 unit. Level L rasters have 2^L cells per unit.
-export const width = 128;
-export const rows = 143;
-export const MAX_LEVEL = 3;
-export const bounds = { west: 67.8, east: 97.6, north: 37.2, south: 6.4 };
+export const { width, rows, maxLevel: MAX_LEVEL, bounds } = asia;
+const REGION_BUDGET = 11000;
+const DETAIL_BUDGET = 4800;
 
-// IGBP land-cover classes (index = value stored in the red channel of public/india/*.png).
+// IGBP land-cover classes (index = value stored in the red channel of public/asia/*.png).
 // Cohesive dusk orange-red-purple cartographic palette: each biome family owns a distinct hue lane
 // so elevation shading stays tonal within the same biome instead of crossing into neighboring biomes.
 export const biomes = [
@@ -166,7 +166,7 @@ function columnTop(elevation, scale) {
   return TOP + bandStep + fineSteps + relief;
 }
 
-// Precompute column extra heights per level (0..3) × elevation (0..255)
+// Precompute column extra heights per level and elevation.
 const extraLut = Array.from({ length: MAX_LEVEL + 1 }, (_, level) => {
   const s = 2 ** level;
   const arr = new Float32Array(256);
@@ -363,8 +363,8 @@ function detailGeometry() {
 }
 
 async function loadLevel(level) {
-  const response = await fetch(import.meta.env.BASE_URL + 'india/' + level + '.png');
-  if (!response.ok) throw new Error('Missing India terrain');
+  const response = await fetch(`${import.meta.env.BASE_URL}asia/${level}.png`);
+  if (!response.ok) throw new Error(`Missing Asia terrain level ${level}`);
   const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = document.createElement('canvas');
   canvas.width = bitmap.width;
@@ -376,7 +376,7 @@ async function loadLevel(level) {
 }
 
 export async function createTerrain(scene) {
-  const levels = await Promise.all([0, 1, 2, 3].map(loadLevel));
+  const levels = await Promise.all(Array.from({ length: MAX_LEVEL + 1 }, (_, level) => loadLevel(level)));
   const templates = {
     false: cull(new THREE.BoxGeometry(0.86, TOP, 0.86).translate(0, TOP / 2, 0), 0.001),
     true: detailGeometry(),
@@ -404,7 +404,7 @@ export async function createTerrain(scene) {
     layer.capacity = capacity;
   }
 
-  // One pooled layer per raster level: levels 0 & 1 use fast BoxGeometry (10 tris/voxel), levels 2 & 3 use crisp beveled RoundedBoxGeometry.
+  // Use boxes for overview levels and beveled geometry for close-ups.
   function createPooledLayer(level, detail, initialCapacity) {
     const scale = 2 ** level;
     const material = makeMaterial(detail, 1 / scale);
@@ -483,14 +483,12 @@ export async function createTerrain(scene) {
     layer.rect = rect;
   }
 
-  // 4 clean pooled layers — one per zoom tier, zero mid-zoom allocation!
-  const layers = [
-    createPooledLayer(0, false, 10000), // full India (~6.6k land cells)
-    createPooledLayer(1, false, 8000),  // Region (fast crisp boxes)
-    createPooledLayer(2, true, 7500),   // District / Local (beveled tiles)
-    createPooledLayer(3, true, 7500),   // Voxel close-up (beveled tiles)
-  ];
-  // Pre-populate Level 0 once forever — zero CPU work on Reset!
+  const layers = levels.map((_, level) => {
+    const detail = level >= 2;
+    const capacity = level === 0 ? width * rows : detail ? DETAIL_BUDGET : REGION_BUDGET;
+    return createPooledLayer(level, detail, capacity);
+  });
+  // Keep the continent overview ready for reset.
   fill(layers[0], [0, levels[0].width, 0, levels[0].height]);
 
   function finishTransition() {
@@ -540,7 +538,7 @@ export async function createTerrain(scene) {
         Math.min(raster.height, vis[3] + mz),
       ];
       // Strict GPU triangle budget: rounded levels stay light and snappy even during double-layer transitions
-      const budget = lvl >= 2 ? 4800 : 6200;
+      const budget = lvl >= 2 ? DETAIL_BUDGET : REGION_BUDGET;
       if ((rect[1] - rect[0]) * (rect[3] - rect[2]) <= budget) {
         return { level: lvl, vis, rect };
       }
@@ -668,13 +666,14 @@ export async function createTerrain(scene) {
     const cover = raster.data[i];
     if (!drawable[cover]) return null;
     const elevation = raster.data[i + 1];
+    const lon = bounds.west + (x + 0.5) * (bounds.east - bounds.west) / raster.width;
     return {
       level, scale, x, y, cover, elevation,
       key: level + ':' + x + ':' + y,
       cx: (x + 0.5) / scale - width / 2,
       cz: (y + 0.5) / scale - rows / 2,
       top: columnTop(elevation, scale) / scale,
-      lon: bounds.west + (x + 0.5) * (bounds.east - bounds.west) / raster.width,
+      lon: lon > 180 ? lon - 360 : lon,
       lat: bounds.north - (y + 0.5) * (bounds.north - bounds.south) / raster.height,
       cellDeg: (bounds.east - bounds.west) / raster.width,
     };
