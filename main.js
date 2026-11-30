@@ -5,6 +5,7 @@ import {
   createTerrain,
   width,
   rows,
+  bounds,
   biomes,
   elevationBandFor,
   altitudeTintHex,
@@ -14,7 +15,7 @@ import {
 const $ = selector => document.querySelector(selector);
 const status = $('#status');
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 80;
+const MAX_ZOOM = 160;
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -118,7 +119,7 @@ async function start() {
 
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
-  canvas.setAttribute('aria-label', 'India terrain. Use arrow keys to pan, plus and minus to zoom.');
+  canvas.setAttribute('aria-label', 'Asia terrain. Use arrow keys to pan, plus and minus to zoom.');
   const mapEl = $('#map');
   mapEl.append(canvas);
 
@@ -397,8 +398,9 @@ async function start() {
   }
 
   function updateScale() {
-    const lat = 22;
-    const km = (29.8 / (width * terrain.scale)) * 111.32 * Math.cos(THREE.MathUtils.degToRad(lat));
+    const lat = lerp(bounds.north, bounds.south, controls.target.z / rows + 0.5);
+    const cellDeg = (bounds.east - bounds.west) / (width * terrain.scale);
+    const km = cellDeg * 111.32 * Math.cos(THREE.MathUtils.degToRad(lat));
     const text = `1 voxel ≈ ${fmtKm(km)}`;
     if (text !== lastScaleText) {
       lastScaleText = text;
@@ -475,7 +477,7 @@ async function start() {
     let zoomingFast = false;
 
     if (resetFlight) {
-      // Unbroken smooth parametric flight back to full India (MapControls bypassed so zero inertia fighting)
+      // Fly back to the continent overview without MapControls inertia.
       const rawT = clamp((time - resetFlight.start) / resetFlight.duration, 0, 1);
       const zEase = easeInOutCubic(rawT);
       const pEase = easeOutCubic(rawT);
