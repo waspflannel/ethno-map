@@ -10,13 +10,15 @@ import {
   COUNTRY_PALETTE,
   elevationBandFor,
   altitudeTintHex,
+  latFromWorldZ,
+  countryPush,
   shared,
 } from './terrain.js';
 
 const $ = selector => document.querySelector(selector);
 const status = $('#status');
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 160;
+const MIN_ZOOM = 0.72;
+const MAX_ZOOM = 220;
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -74,12 +76,13 @@ function oceanTexture(maxAnisotropy) {
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  // Deep dusk plum-obsidian bathymetric backdrop tailored for orange-red-purple relief
-  const g = ctx.createRadialGradient(size * 0.5, size * 0.49, size * 0.04, size * 0.5, size * 0.5, size * 0.48);
-  g.addColorStop(0, '#22132e');
-  g.addColorStop(0.28, '#190e24');
-  g.addColorStop(0.62, '#110919');
-  g.addColorStop(1, '#09050e');
+  // Horizontally seamless dusk plum-obsidian bathymetric backdrop that tiles cleanly East–West
+  const g = ctx.createLinearGradient(0, 0, 0, size);
+  g.addColorStop(0.0, '#09050e');
+  g.addColorStop(0.24, '#120a1b');
+  g.addColorStop(0.49, '#21122d');
+  g.addColorStop(0.76, '#120a1b');
+  g.addColorStop(1.0, '#09050e');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
 
@@ -87,22 +90,30 @@ function oceanTexture(maxAnisotropy) {
   ctx.lineWidth = 1;
   const step = size / 32;
   ctx.beginPath();
-  for (let i = 1; i < 32; i++) {
+  for (let i = 0; i < 32; i++) {
     const p = i * step + 0.5;
     ctx.moveTo(p, 0); ctx.lineTo(p, size);
-    ctx.moveTo(0, p); ctx.lineTo(size, p);
+    if (i > 0) {
+      ctx.moveTo(0, p); ctx.lineTo(size, p);
+    }
   }
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(228, 156, 184, 0.045)';
-  for (const r of [0.16, 0.28, 0.40]) {
+  // Subtle horizontal latitude reference parallels (equator & tropics) that wrap seamlessly
+  ctx.strokeStyle = 'rgba(228, 156, 184, 0.055)';
+  for (const frac of [0.36, 0.50, 0.64]) {
+    const y = Math.round(size * frac) + 0.5;
     ctx.beginPath();
-    ctx.arc(size * 0.5, size * 0.5, size * r, 0, Math.PI * 2);
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y);
     ctx.stroke();
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.repeat.set(6, 1);
   texture.anisotropy = maxAnisotropy;
   return texture;
 }
@@ -120,7 +131,7 @@ async function start() {
 
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
-  canvas.setAttribute('aria-label', 'Asia terrain. Use arrow keys to pan, plus and minus to zoom.');
+  canvas.setAttribute('aria-label', 'World terrain. Use arrow keys to pan, plus and minus to zoom.');
   const mapEl = $('#map');
   mapEl.append(canvas);
 
@@ -160,7 +171,7 @@ async function start() {
   scene.add(rim);
 
   const ocean = new THREE.Mesh(
-    new THREE.PlaneGeometry(width * 4, rows * 4).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(width * 6, rows * 4).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: oceanTexture(renderer.capabilities.getMaxAnisotropy()) }),
   );
   ocean.position.y = -0.02;
@@ -185,14 +196,13 @@ async function start() {
     return mesh;
   };
   const hoverHalo = makeHalo();
-  const selectHalo = makeHalo();
 
   // Monotonic app clock (seconds since start) — never falls stale when the loop sleeps while idle.
   const t0 = performance.now() * 0.001;
   const nowSec = () => performance.now() * 0.001 - t0;
 
   // ---------- camera ----------
-  const elevationFor = zoom => THREE.MathUtils.degToRad(lerp(54, 38, smooth(Math.log2(zoom), 0.7, 5.2)));
+  const elevationFor = zoom => THREE.MathUtils.degToRad(lerp(66, 44, smooth(Math.log2(Math.max(zoom, MIN_ZOOM)), 0.4, 5.2)));
   let elevation = elevationFor(1);
   const DIST = 900;
   function setPose() {
@@ -214,7 +224,8 @@ async function start() {
   function resize() {
     const w = innerWidth, h = innerHeight;
     const hs = Math.sin(elevationFor(1));
-    const fitHeight = Math.max(rows * hs * 1.16, width * 1.12 * h / w);
+    // Spacious default framing: prioritize accurate, well-spaced continents over squeezing poles to poles
+    const fitHeight = Math.max(rows * hs * 0.76, width * 0.92 * h / w);
     camera.top = fitHeight / 2;
     camera.bottom = -camera.top;
     camera.right = fitHeight * w / h / 2;
@@ -227,13 +238,31 @@ async function start() {
   }
 
   function clampTarget() {
-    const hx = camera.right / camera.zoom;
     const hz = camera.top / camera.zoom / Math.sin(elevation);
-    const lx = Math.max(0, width / 2 - hx * 0.6);
     const lz = Math.max(0, rows / 2 - hz * 0.6);
-    controls.target.x = clamp(controls.target.x, -lx, lx);
     controls.target.z = clamp(controls.target.z, -lz, lz);
     controls.target.y = 0;
+
+    // Infinite East–West wrapping: keep target.x inside [-width/2, +width/2) seamlessly
+    const halfW = width * 0.5;
+    if (controls.target.x < -halfW || controls.target.x >= halfW) {
+      const wrapped = ((((controls.target.x + halfW) % width) + width) % width) - halfW;
+      const shiftX = wrapped - controls.target.x;
+      controls.target.x = wrapped;
+      camera.position.x += shiftX;
+      if (controls._panWorldStart) controls._panWorldStart.x += shiftX;
+      if (controls._lastPosition) controls._lastPosition.x += shiftX;
+      if (controls._lastTargetPosition) controls._lastTargetPosition.x += shiftX;
+      if (hasZoomAnchor) zoomFocusWorld.x += shiftX;
+      if (resetFlight) resetFlight.fromTarget.x += shiftX;
+      if (hoverCell) hoverCell.cx += shiftX;
+      hoverPos.x += shiftX;
+      hoverTarget.x += shiftX;
+      shared.uHover.value.x += shiftX;
+      shared.uRipple.value.x += shiftX;
+      if (Number.isFinite(lastCamX)) lastCamX += shiftX;
+      if (terrain) terrain.shiftHorizontal(shiftX);
+    }
   }
 
   // ---------- buttery zoom & dedicated smooth reset flight ----------
@@ -362,9 +391,7 @@ async function start() {
   }
 
   let hoverCell = null;
-  let selected = null;
   const hoverAmt = spring(235, 14);
-  const selAmt = spring(165, 12);
   const hoverPos = new THREE.Vector2(1e5, 1e5);
 
   let down = null;
@@ -418,22 +445,22 @@ async function start() {
   });
 
   function select(cell) {
-    selected = cell;
-    selCountryId = cell.countryId || 0;
-    const p = selCountryId > 0 ? shared.uCountryPush.value[selCountryId] : null;
-    const sx = cell.cx + (p ? p.x : 0);
-    const sz = cell.cz + (p ? p.y : 0);
-    shared.uSel.value.set(sx, sz);
-    shared.uRipple.value.set(sx, sz, nowSec(), 1);
-    selAmt.x = 0; selAmt.v = 10; selAmt.target = 1;
-    updateCountryChip();
-    wake(2.2);
+    const cid = cell.countryId || 0;
+    if (!cid) return;
+    const changed = selCountryId !== cid;
+    selCountryId = cid;
+    if (changed) {
+      const p = countryPush[selCountryId];
+      const sx = cell.cx + (p ? p.x : 0);
+      const sz = cell.cz + (p ? p.y : 0);
+      shared.uRipple.value.set(sx, sz, nowSec(), 1);
+      updateCountryChip();
+      wake(2.2);
+    }
   }
   function clearSelection() {
-    if (!selected && !selCountryId) return;
-    selected = null;
+    if (!selCountryId) return;
     selCountryId = 0;
-    selAmt.target = 0;
     pointerDirty = true;
     updateCountryChip();
     wake(1.4);
@@ -470,9 +497,9 @@ async function start() {
   }
 
   function updateScale() {
-    const lat = lerp(bounds.north, bounds.south, controls.target.z / rows + 0.5);
+    const lat = latFromWorldZ(controls.target.z);
     const cellDeg = (bounds.east - bounds.west) / (width * terrain.scale);
-    const km = cellDeg * 111.32 * Math.cos(THREE.MathUtils.degToRad(lat));
+    const km = cellDeg * 111.32 * Math.max(0.12, Math.cos(THREE.MathUtils.degToRad(lat)));
     const text = `1 voxel ≈ ${fmtKm(km)}`;
     if (text !== lastScaleText) {
       lastScaleText = text;
@@ -663,7 +690,7 @@ async function start() {
 
       if (cell?.key !== hoverCell?.key) {
         if (cell && (!hoverCell || hoverAmt.x < 0.05)) {
-          const p0 = cell.countryId ? shared.uCountryPush.value[cell.countryId] : null;
+          const p0 = cell.countryId ? countryPush[cell.countryId] : null;
           hoverPos.set(cell.cx + (p0 ? p0.x : 0), cell.cz + (p0 ? p0.y : 0));
         }
         if (cell && hoverCell) { hoverAmt.v += 2.2; }
@@ -675,7 +702,7 @@ async function start() {
       }
       hoverAmt.target = hoverCell ? 1 : 0;
       if (hoverCell) {
-        const hp = hoverCell.countryId ? shared.uCountryPush.value[hoverCell.countryId] : null;
+        const hp = hoverCell.countryId ? countryPush[hoverCell.countryId] : null;
         hoverTarget.set(hoverCell.cx + (hp ? hp.x : 0), hoverCell.cz + (hp ? hp.y : 0));
         hoverPos.lerp(hoverTarget, damp(dt, 28));
       }
@@ -707,24 +734,27 @@ async function start() {
       shared.uBorderSeam.value = lerp(shared.uBorderSeam.value, seamTarget, kSeam);
       if (Math.abs(shared.uBorderSeam.value - seamTarget) < 0.004) shared.uBorderSeam.value = seamTarget;
 
-      const hoverDetail = Math.log(camera.zoom) / Math.log(MAX_ZOOM);
+      const hoverDetail = clamp(Math.log(Math.max(1, camera.zoom)) / Math.log(MAX_ZOOM), 0, 1);
       const zoomedOutWeight = Math.pow(1 - hoverDetail, 1.35);
       shared.uHoverCore.value = lerp(0.58, 1.45, zoomedOutWeight);
       shared.uHoverSpread.value = lerp(1.6, 4.4, zoomedOutWeight);
       shared.uHoverScale.value = lerp(0.16, 0.44, zoomedOutWeight);
       shared.uHoverLift.value = lerp(0.85, 2.2, zoomedOutWeight);
-      shared.uSelLift.value = lerp(0.45, 1.1, zoomedOutWeight);
-      shared.uPlateLift.value = lerp(0.55, 2.0, zoomedOutWeight);
+      const focusIsEnclave = shared.uFocusCountry.value > 0 && terrain.isEnclave(shared.uFocusCountry.value);
+      const plateLiftTarget = focusIsEnclave ? lerp(0.95, 2.75, zoomedOutWeight) : lerp(0.55, 1.65, zoomedOutWeight);
+      shared.uPlateLift.value = lerp(shared.uPlateLift.value, plateLiftTarget, damp(dt, 14));
 
       // Update focused country center & smoothly push all other countries radially outward
       const focusEntry = shared.uFocusCountry.value > 0 ? terrain.countriesById[shared.uFocusCountry.value] : null;
       if (focusEntry && focusEntry.cellCount > 0) {
         const kCenter = shared.uFocusAmt.value < 0.12 ? 1 : damp(dt, 14);
-        shared.uFocusCenter.value.x = lerp(shared.uFocusCenter.value.x, focusEntry.cx, kCenter);
+        let dcx = focusEntry.cx - shared.uFocusCenter.value.x;
+        dcx -= Math.round(dcx / width) * width;
+        shared.uFocusCenter.value.x += dcx * kCenter;
         shared.uFocusCenter.value.y = lerp(shared.uFocusCenter.value.y, focusEntry.cz, kCenter);
       }
 
-      const pushes = shared.uCountryPush.value;
+      const packedPush = shared.uCountryPush.value;
       const ids = terrain.countryIds;
       const kPush = damp(dt, targetFocusId > 0 ? 9.5 : 7.5);
       const basePush = lerp(0.60, 2.65, zoomedOutWeight) * lerp(1.0, 1.55, shared.uLockedAmt.value);
@@ -733,7 +763,7 @@ async function start() {
 
       for (let k = 0; k < ids.length; k++) {
         const cid = ids[k];
-        const p = pushes[cid];
+        const p = countryPush[cid];
         let tx = 0;
         let tz = 0;
         if (pushDirs && cid !== targetFocusId) {
@@ -749,43 +779,32 @@ async function start() {
         } else if (err > maxPushErr) {
           maxPushErr = err;
         }
+        const slot = packedPush[cid >> 1];
+        if ((cid & 1) === 0) {
+          slot.x = p.x;
+          slot.y = p.y;
+        } else {
+          slot.z = p.x;
+          slot.w = p.y;
+        }
       }
       const pushSettling = maxPushErr > 0.008;
-
-      shared.uSelAmt.value = Math.max(0, selAmt.step(dt));
 
       const pulse = 0.9 + 0.1 * Math.sin(time * 4.2);
       hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell;
       if (hoverHalo.visible) {
         const s = hoverCell.scale;
+        const bs = hoverCell.baseScale || s;
         const pLift = activePlateLiftCells(hoverCell.countryId);
         hoverHalo.position.set(
           hoverPos.x,
-          hoverCell.top + (pLift + shared.uHoverLift.value * 0.22 * shared.uHoverAmt.value) / s + 0.04,
+          hoverCell.top + (pLift + shared.uHoverLift.value * 0.22 * shared.uHoverAmt.value) / bs + 0.04,
           hoverPos.y,
         );
         const haloSpread = lerp(2.2, 6.2, zoomedOutWeight) + 0.25 * pulse;
         hoverHalo.scale.setScalar(haloSpread / s);
         hoverHalo.material.opacity = lerp(0.24, 0.34, zoomedOutWeight) * pulse * Math.min(1, shared.uHoverAmt.value);
         hoverHalo.material.color.copy(tmpColor);
-      }
-
-      selectHalo.visible = shared.uSelAmt.value > 0.01 && !!selected;
-      if (selectHalo.visible) {
-        const s = selected.scale;
-        const sp = selected.countryId ? pushes[selected.countryId] : null;
-        const sx = selected.cx + (sp ? sp.x : 0);
-        const sz = selected.cz + (sp ? sp.y : 0);
-        shared.uSel.value.set(sx, sz);
-        const pLift = activePlateLiftCells(selected.countryId);
-        selectHalo.position.set(
-          sx,
-          selected.top + (pLift + shared.uSelLift.value * 0.28 * shared.uSelAmt.value) / s + 0.05,
-          sz,
-        );
-        selectHalo.scale.setScalar((lerp(2.4, 4.4, zoomedOutWeight) + 0.22 * Math.sin(time * 2.6)) / s);
-        selectHalo.material.opacity = 0.72 * Math.min(1, shared.uSelAmt.value);
-        selectHalo.material.color.set('#ffd479');
       }
 
       updateScale();
@@ -807,11 +826,9 @@ async function start() {
         time < awakeUntil ||
         !!resetFlight ||
         !hoverAmt.settled ||
-        !selAmt.settled ||
         settlingModes ||
         glowingActive ||
         hoverHalo.visible ||
-        selectHalo.visible ||
         time - shared.uRipple.value.z < 3 ||
         time - terrain.appear.time < 1.2;
 

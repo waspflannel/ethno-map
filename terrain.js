@@ -1,13 +1,23 @@
 import * as THREE from 'three';
-import asia from './asia.json';
+import world from './world.json';
 
 // World units: one level-0 cell = 1 unit. Level L rasters have 2^L cells per unit.
-export const { width, rows, maxLevel: MAX_LEVEL, bounds } = asia;
-const REGION_BUDGET = 11000;
-const DETAIL_BUDGET = 5200;
-const WINDOW_MARGIN = 0.22;
+export const { width, rows, maxLevel: MAX_LEVEL, bounds } = world;
+const DEG2RAD = Math.PI / 180;
+const mercY = lat => (1 - Math.asinh(Math.tan(Math.max(-85, Math.min(85, lat)) * DEG2RAD)) / Math.PI) * 0.5;
+const invMercY = my => Math.atan(Math.sinh(Math.PI * (1 - 2 * my))) / DEG2RAD;
+const MERC_NORTH = mercY(bounds.north);
+const MERC_SOUTH = mercY(bounds.south);
+const MERC_SPAN = MERC_SOUTH - MERC_NORTH;
+export function latFromWorldZ(wz) {
+  const t = THREE.MathUtils.clamp(wz / rows + 0.5, 0, 1);
+  return invMercY(MERC_NORTH + t * MERC_SPAN);
+}
+const REGION_BUDGET = 84000;
+const DETAIL_BUDGET = 54000;
+const WINDOW_MARGIN = 0.16;
 
-// IGBP land-cover classes (index = value stored in the red channel of public/asia/*.png).
+// IGBP land-cover classes (index = value stored in the red channel of public/world/*.png).
 // Cohesive dusk orange-red-purple cartographic palette: each biome family owns a distinct hue lane
 // so elevation shading stays tonal within the same biome instead of crossing into neighboring biomes.
 export const biomes = [
@@ -183,7 +193,8 @@ for (let e = 0; e < 256; e++) {
 const drawable = biomes.map(Boolean);
 
 const TOP = 0.82;
-export const MAX_COUNTRIES = 64;
+export const MAX_COUNTRIES = 256;
+const PACKED_COUNTRIES = MAX_COUNTRIES >> 1; // 128 vec4s = 256 vec2 push offsets (fits WebGL2 256-vec4 vertex limit)
 
 export function columnTop(elevation, scale) {
   const t = elevation / 255;
@@ -208,17 +219,18 @@ const worldTopLut = Array.from({ length: MAX_LEVEL + 1 }, (_, level) => {
   return arr;
 });
 
+// Per-country repulsion offset in JS (packed 2-per-vec4 into shared.uCountryPush for WebGL2 uniform headroom)
+export const countryPush = Array.from({ length: MAX_COUNTRIES }, () => new THREE.Vector2(0, 0));
+
 export const shared = {
   uTime: { value: 0 },
+  uWorldW: { value: width },
   uHover: { value: new THREE.Vector2(1e5, 1e5) },
   uHoverAmt: { value: 0 },
   uHoverCore: { value: 1.65 },
   uHoverSpread: { value: 5.8 },
   uHoverScale: { value: 0.55 },
   uHoverLift: { value: 2.2 },
-  uSel: { value: new THREE.Vector2(1e5, 1e5) },
-  uSelAmt: { value: 0 },
-  uSelLift: { value: 1.0 },
   uRipple: { value: new THREE.Vector4(0, 0, -100, 0) },
   uBorderSeam: { value: 1 },
   uFocusCountry: { value: 0 },
@@ -226,21 +238,21 @@ export const shared = {
   uLockedAmt: { value: 0 },
   uFocusCenter: { value: new THREE.Vector2(0, 0) },
   uPlateLift: { value: 1.6 },
-  uCountryPush: { value: Array.from({ length: MAX_COUNTRIES }, () => new THREE.Vector2(0, 0)) },
+  uCountryPush: { value: Array.from({ length: PACKED_COUNTRIES }, () => new THREE.Vector4(0, 0, 0, 0)) },
 };
 
 // Ultra-lean vertex shader: pre-baked linear RGB + tectonic seams + rigid country repulsion push + isolated plate lift.
 const VERT_HEAD = /* glsl */`
-attribute vec3 aInst;   // world x, world z, column extra height (cells)
+attribute vec4 aInst;   // world x, world z, column extra height (base cells), horizontal cell size (world units)
 attribute vec3 aColor;  // precomputed linear RGB (hypsometric color + subtle hillshade)
 attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: southPerim, w: borderFlag
-uniform float uTime, uCell, uHoverAmt, uSelAmt, uSelLift, uAppear, uAppearR;
+uniform float uTime, uWorldW, uCell, uHoverAmt, uAppear, uAppearR;
 uniform float uHoverCore, uHoverSpread, uHoverScale, uHoverLift;
 uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
 uniform float uBorderSeam, uHalfSize, uDetail;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
-uniform vec2 uHover, uSel, uAppearC, uTransCenter, uFocusCenter;
-uniform vec2 uCountryPush[${MAX_COUNTRIES}];
+uniform vec2 uHover, uAppearC, uTransCenter, uFocusCenter;
+uniform vec4 uCountryPush[${PACKED_COUNTRIES}];
 uniform vec4 uRipple;
 varying vec3 vTint;
 varying float vCountryId;
@@ -264,11 +276,18 @@ vec4 unpackMask4(float m) {
   float s = mod(floor(f * 0.125), 2.0);
   return vec4(w, e, n, s);
 }
+
+vec2 wrapDeltaXZ(vec2 a, vec2 b) {
+  vec2 d = a - b;
+  d.x -= floor(d.x / uWorldW + 0.5) * uWorldW;
+  return d;
+}
 `;
 
 const VERT_BODY = /* glsl */`
 vec3 transformed = position;
 float extra = aInst.z;
+float cellSize = aInst.w;
 float upper = step(0.41, position.y);
 transformed.y += extra * upper;
 
@@ -289,8 +308,8 @@ vSouthPerim = aBorder.z;
 
 // Tectonic seam padding: asymmetrically retract only the faces touching a foreign country
 if (uBorderSeam > 0.001 && aBorder.w > 0.5) {
-  float singleTrim = mix(0.32, 0.275, uDetail) * uBorderSeam;
-  float dualTrim = mix(0.22, 0.19, uDetail) * uBorderSeam;
+  float singleTrim = mix(0.26, 0.23, uDetail) * uBorderSeam;
+  float dualTrim = mix(0.18, 0.16, uDetail) * uBorderSeam;
   float bothX = landEdges.x * landEdges.y;
   float bothZ = landEdges.z * landEdges.w;
   float tX = mix(singleTrim, dualTrim, bothX);
@@ -300,17 +319,20 @@ if (uBorderSeam > 0.001 && aBorder.w > 0.5) {
   float trimN = landEdges.z * tZ;
   float trimS = landEdges.w * tZ;
   float span = 2.0 * uHalfSize;
-  float scaleX = max(0.42, 1.0 - (trimW + trimE) / span);
-  float scaleZ = max(0.42, 1.0 - (trimN + trimS) / span);
+  float scaleX = max(0.54, 1.0 - (trimW + trimE) / span);
+  float scaleZ = max(0.54, 1.0 - (trimN + trimS) / span);
   float shiftX = 0.5 * (trimW - trimE);
   float shiftZ = 0.5 * (trimN - trimS);
   transformed.x = transformed.x * scaleX + shiftX;
   transformed.z = transformed.z * scaleZ + shiftZ;
 }
 
-// Rigid per-country repulsion push + isolated country plate lift
+// Rigid per-country repulsion push (unpacked from vec4[128]) + isolated country plate lift
 int cidIdx = int(clamp(floor(vCountryId + 0.5), 0.0, ${MAX_COUNTRIES - 1}.0));
-vec2 pushOffset = uCountryPush[cidIdx];
+int pairIdx = cidIdx / 2;
+float isOdd = mod(float(cidIdx), 2.0);
+vec4 pushPair = uCountryPush[pairIdx];
+vec2 pushOffset = mix(pushPair.xy, pushPair.zw, isOdd);
 vec2 displacedXZ = aInst.xy + pushOffset;
 vWorldXZ = displacedXZ;
 
@@ -325,25 +347,20 @@ float otherCompress = mix(1.0, mix(0.76, 0.66, uLockedAmt), otherWeight);
 float hero = 0.0;
 float collar = 0.0;
 if (uHoverAmt > 0.001) {
-  vec2 dc = (displacedXZ - uHover) / uCell;
+  vec2 dc = wrapDeltaXZ(displacedXZ, uHover) / uCell;
   float d2 = dot(dc, dc);
   hero = exp(-d2 / max(uHoverCore * uHoverCore, 0.05));
   float dome = exp(-d2 / max(uHoverSpread * uHoverSpread, 0.25));
   collar = dome * (1.0 - hero * 0.65);
 }
 
-float sc = 0.0;
-if (uSelAmt > 0.001) {
-  vec2 ds = (displacedXZ - uSel) / uCell;
-  sc = exp(-dot(ds, ds) * 2.4) * uSelAmt;
-}
-float lift = uHoverAmt * (hero * uHoverLift + collar * uHoverLift * 0.36) + sc * uSelLift;
+float lift = uHoverAmt * (hero * uHoverLift + collar * uHoverLift * 0.36);
 
 // Click ripple (skip math once expired)
 float wave = 0.0;
 float rt = uTime - uRipple.z;
 if (rt >= 0.0 && rt < 3.0) {
-  float rd = length(displacedXZ - uRipple.xy) / uCell;
+  float rd = length(wrapDeltaXZ(displacedXZ, uRipple.xy)) / uCell;
   float waveOffset = rd - rt * 26.0;
   wave = exp(-waveOffset * waveOffset / 10.0) * exp(-rt * 1.9) * uRipple.w;
   lift += wave * 0.65;
@@ -353,7 +370,7 @@ if (rt >= 0.0 && rt < 3.0) {
 float grow = 1.0;
 float appearElapsed = uTime - uAppear;
 if (appearElapsed < 1.0) {
-  float delay = length(aInst.xy - uAppearC) / max(uAppearR, 0.001) * 0.32;
+  float delay = length(wrapDeltaXZ(aInst.xy, uAppearC)) / max(uAppearR, 0.001) * 0.32;
   float a = clamp((appearElapsed - delay) / 0.48, 0.0, 1.0) - 1.0;
   grow = 1.0 + 2.4 * a * a * a + 1.4 * a * a;
 }
@@ -363,7 +380,7 @@ float transScaleXZ = 1.0;
 float transScaleY = 1.0;
 float transShimmer = 0.0;
 if (uTransMode != 0.0) {
-  float normDist = clamp(length(displacedXZ - uTransCenter) / max(uTransRadius, 0.001), 0.0, 1.0);
+  float normDist = clamp(length(wrapDeltaXZ(displacedXZ, uTransCenter)) / max(uTransRadius, 0.001), 0.0, 1.0);
   float tDelay = uTransDir > 0.0 ? normDist * 0.34 : (1.0 - normDist) * 0.30;
   float p = clamp((uTransTime - tDelay) / 0.60, 0.0, 1.0);
   if (uTransMode < 0.0) {
@@ -383,16 +400,15 @@ if (uTransMode != 0.0) {
 }
 
 float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.24) * uHoverAmt;
-transformed.xz *= (1.0 + hoverExpand + 0.07 * sc) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ;
-transformed.y = transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY;
-transformed *= uCell;
+transformed.xz *= (1.0 + hoverExpand) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ * cellSize;
+transformed.y = (transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY) * uCell;
 transformed.xz += displacedXZ;
 
-vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + sc * 0.75 + wave * 0.65 + transShimmer;
+vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer;
 `;
 
 const FRAG_HEAD = /* glsl */`
-uniform float uTime, uBorderSeam, uDetail;
+uniform float uTime, uWorldW, uBorderSeam, uDetail;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt;
 uniform vec2 uFocusCenter;
 varying vec3 vTint;
@@ -408,6 +424,12 @@ varying vec2 vLocalXZ;
 varying vec2 vWorldXZ;
 varying vec3 vLocalNormal;
 varying vec4 vLandEdges;
+
+vec2 wrapDeltaXZ(vec2 a, vec2 b) {
+  vec2 d = a - b;
+  d.x -= floor(d.x / uWorldW + 0.5) * uWorldW;
+  return d;
+}
 `;
 
 const FRAG_COLOR = /* glsl */`
@@ -436,7 +458,7 @@ if (focusWeight > 0.002) {
   float crestBand = smoothstep(bandHeight, 0.0, vDistFromTop) * smoothstep(0.0, 0.16, vHeightFrac);
   perimRim = vSouthPerim * frontFace * crestBand;
 
-  vec2 rel = vWorldXZ - uFocusCenter;
+  vec2 rel = wrapDeltaXZ(vWorldXZ, uFocusCenter);
   float ang = atan(rel.y, rel.x);
   // Flowing travelling energy wave sweeping across the camera-facing front rim
   float w1 = 0.5 + 0.5 * sin(rel.x * 0.24 - uTime * 3.2 + rel.y * 0.09);
@@ -521,7 +543,7 @@ function makeMaterial(detail, cell) {
   });
   const local = {
     uCell: { value: cell },
-    uHalfSize: { value: detail ? 0.42 : 0.43 },
+    uHalfSize: { value: detail ? 0.45 : 0.455 },
     uDetail: { value: detail ? 1.0 : 0.0 },
     uAppear: { value: -100 },
     uAppearC: { value: new THREE.Vector2() },
@@ -540,7 +562,7 @@ function makeMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v12' : 'voxel-phong-simple-v12');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v17' : 'voxel-phong-simple-v17');
   material.userData.local = local;
   return material;
 }
@@ -564,8 +586,8 @@ function cullBottom(geometry, y) {
  * and top cap at y=TOP with crisp flat top normals and 45° beveled rim normals.
  */
 function detailGeometry() {
-  const H = 0.42;
-  const C = 0.082;
+  const H = 0.45;
+  const C = 0.085;
   const A = H - C;
   const BH = 0.095;
   const BI = 0.082;
@@ -656,8 +678,8 @@ function detailGeometry() {
 }
 
 async function loadLevel(level) {
-  const response = await fetch(`${import.meta.env.BASE_URL}asia/${level}.png`);
-  if (!response.ok) throw new Error(`Missing Asia terrain level ${level}`);
+  const response = await fetch(`${import.meta.env.BASE_URL}world/${level}.png`);
+  if (!response.ok) throw new Error(`Missing World terrain level ${level}`);
   const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = document.createElement('canvas');
   canvas.width = bitmap.width;
@@ -669,8 +691,8 @@ async function loadLevel(level) {
 }
 
 async function loadCountries() {
-  const response = await fetch(`${import.meta.env.BASE_URL}asia/countries.json`);
-  if (!response.ok) throw new Error('Missing Asia countries metadata');
+  const response = await fetch(`${import.meta.env.BASE_URL}world/countries.json`);
+  if (!response.ok) throw new Error('Missing World countries metadata');
   return response.json();
 }
 
@@ -684,29 +706,34 @@ export async function createTerrain(scene) {
   const countryIds = [];
   const countryColorIdx = new Uint8Array(256);
   for (const c of countriesData.countries) {
+    const hasMeta = c.voxels > 0 && Array.isArray(c.center) && Array.isArray(c.bbox);
     countriesById[c.id] = {
       ...c,
-      cx: 0,
-      cz: 0,
-      minX: Infinity,
-      maxX: -Infinity,
-      minZ: Infinity,
-      maxZ: -Infinity,
-      cellCount: 0,
+      cx: hasMeta ? c.center[0] : 0,
+      cz: hasMeta ? c.center[1] : 0,
+      minX: hasMeta ? c.bbox[0] : 0,
+      maxX: hasMeta ? c.bbox[1] : 0,
+      minZ: hasMeta ? c.bbox[2] : 0,
+      maxZ: hasMeta ? c.bbox[3] : 0,
+      cellCount: c.voxels || 0,
     };
     countryColorIdx[c.id] = c.color & 7;
     countryIds.push(c.id);
   }
 
-  // Compute each country's world-space centroid, bounding box, and shared-border outward normals from level 0
+  // Compute shared-border outward normals and detect enclosed enclave-host pairs (e.g., Lesotho inside South Africa)
+  // so repulsion never slides an enclave through its host or slides a host over an enclave.
   const borderNormals = new Map();
   const borderEdges = [];
+  const enclaveHost = new Map(); // enclaveId -> hostId
+  const hostEnclaves = new Map(); // hostId -> Set<enclaveId>
   {
-    const r0 = levels[0];
-    const { data, width: W, height: H } = r0;
-    const halfW = width * 0.5;
-    const halfR = rows * 0.5;
+    const r1 = levels[1] || levels[0];
+    const { data, width: W, height: H } = r1;
     const stride = W << 2;
+    const totalPerim = new Uint32Array(MAX_COUNTRIES);
+    const pairDirs = new Map(); // (a << 8) | b -> [W, E, N, S, count]
+
     const addNormal = (a, b, dx, dz) => {
       const key = (a << 8) | b;
       let v = borderNormals.get(key);
@@ -717,53 +744,97 @@ export async function createTerrain(scene) {
       v[0] += dx;
       v[1] += dz;
     };
+    const addDir = (a, b, dirIdx) => {
+      const key = (a << 8) | b;
+      let arr = pairDirs.get(key);
+      if (!arr) {
+        arr = [0, 0, 0, 0, 0];
+        pairDirs.set(key, arr);
+      }
+      arr[dirIdx]++;
+      arr[4]++;
+    };
+
     for (let y = 0; y < H; y++) {
-      const wz = y + 0.5 - halfR;
       const rowOffset = y * W;
       for (let x = 0; x < W; x++) {
         const i = (rowOffset + x) << 2;
         if (!drawable[data[i]]) continue;
         const cid = data[i + 2];
-        const entry = countriesById[cid];
-        if (!entry) continue;
-        const wx = x + 0.5 - halfW;
-        entry.cx += wx;
-        entry.cz += wz;
-        entry.cellCount++;
-        if (wx < entry.minX) entry.minX = wx;
-        if (wx > entry.maxX) entry.maxX = wx;
-        if (wz < entry.minZ) entry.minZ = wz;
-        if (wz > entry.maxZ) entry.maxZ = wz;
+        if (!cid) continue;
 
-        if (x + 1 < W && drawable[data[i + 4]]) {
-          const eCid = data[i + 6];
-          if (eCid > 0 && eCid !== cid) {
-            addNormal(cid, eCid, 1, 0);
-            addNormal(eCid, cid, -1, 0);
-          }
+        const wx = x > 0 ? x - 1 : W - 1;
+        const ex = x + 1 < W ? x + 1 : 0;
+        const wIdx = (rowOffset + wx) << 2;
+        const eIdx = (rowOffset + ex) << 2;
+        const wCid = drawable[data[wIdx]] ? data[wIdx + 2] : 0;
+        const eCid = drawable[data[eIdx]] ? data[eIdx + 2] : 0;
+        const nCid = y > 0 && drawable[data[i - stride]] ? data[i - stride + 2] : 0;
+        const sCid = y + 1 < H && drawable[data[i + stride]] ? data[i + stride + 2] : 0;
+
+        if (wCid !== cid) { totalPerim[cid]++; if (wCid > 0) addDir(cid, wCid, 0); }
+        if (eCid !== cid) { totalPerim[cid]++; if (eCid > 0) addDir(cid, eCid, 1); }
+        if (nCid !== cid) { totalPerim[cid]++; if (nCid > 0) addDir(cid, nCid, 2); }
+        if (sCid !== cid) { totalPerim[cid]++; if (sCid > 0) addDir(cid, sCid, 3); }
+
+        if (eCid > 0 && eCid !== cid) {
+          addNormal(cid, eCid, 1, 0);
+          addNormal(eCid, cid, -1, 0);
         }
-        if (y + 1 < H && drawable[data[i + stride]]) {
-          const sCid = data[i + stride + 2];
-          if (sCid > 0 && sCid !== cid) {
-            addNormal(cid, sCid, 0, 1);
-            addNormal(sCid, cid, 0, -1);
-          }
+        if (sCid > 0 && sCid !== cid) {
+          addNormal(cid, sCid, 0, 1);
+          addNormal(sCid, cid, 0, -1);
         }
       }
     }
-    for (const cid of countryIds) {
-      const entry = countriesById[cid];
-      if (entry.cellCount > 0) {
-        entry.cx /= entry.cellCount;
-        entry.cz /= entry.cellCount;
-      } else {
-        entry.minX = entry.maxX = entry.minZ = entry.maxZ = 0;
+
+    const bestHostCount = new Uint32Array(MAX_COUNTRIES);
+    for (const [key, arr] of pairDirs) {
+      const a = key >> 8;
+      const b = key & 255;
+      const ca = countriesById[a];
+      const cb = countriesById[b];
+      if (!ca || !cb || ca.cellCount >= cb.cellCount) continue;
+      const frac = arr[4] / Math.max(1, totalPerim[a]);
+      const allFourSides = arr[0] > 0 && arr[1] > 0 && arr[2] > 0 && arr[3] > 0;
+      if (((frac >= 0.72 && allFourSides) || frac >= 0.85) && arr[4] > bestHostCount[a]) {
+        bestHostCount[a] = arr[4];
+        enclaveHost.set(a, b);
       }
     }
+
+    // Catch micro-enclaves too small to appear at level 1 (e.g., San Marino inside Italy)
+    for (let k = 0; k < countryIds.length; k++) {
+      const cid = countryIds[k];
+      if (totalPerim[cid] > 0 || enclaveHost.has(cid)) continue;
+      const c = countriesById[cid];
+      if (!c || c.cellCount === 0) continue;
+      const gx = Math.floor((c.cx + width * 0.5) * 2);
+      const gy = Math.floor((c.cz + rows * 0.5) * 2);
+      if (gx >= 0 && gx < W && gy >= 0 && gy < H) {
+        const hi = (gy * W + gx) << 2;
+        const hCid = drawable[data[hi]] ? data[hi + 2] : 0;
+        const host = hCid ? countriesById[hCid] : null;
+        if (hCid > 0 && hCid !== cid && host && host.cellCount > c.cellCount * 8) {
+          enclaveHost.set(cid, hCid);
+        }
+      }
+    }
+
+    for (const [eid, hid] of enclaveHost) {
+      let set = hostEnclaves.get(hid);
+      if (!set) {
+        set = new Set();
+        hostEnclaves.set(hid, set);
+      }
+      set.add(eid);
+    }
+
     for (const [key, v] of borderNormals) {
       const u = key >> 8;
       const w = key & 255;
       if (u >= w) continue;
+      if (enclaveHost.get(u) === w || enclaveHost.get(w) === u) continue;
       const len = Math.hypot(v[0], v[1]);
       if (len >= 0.5) {
         borderEdges.push({ u, v: w, nx: v[0] / len, nz: v[1] / len });
@@ -782,13 +853,30 @@ export async function createTerrain(scene) {
       pushCache.set(focusId, cached);
       return cached;
     }
+
+    // Pin enclave/host pairs together so enclaves separate vertically without horizontal clipping
+    const pinned = new Set([focusId]);
+    const ownEnclaves = hostEnclaves.get(focusId);
+    if (ownEnclaves) {
+      for (const eid of ownEnclaves) pinned.add(eid);
+    }
+    const parentHost = enclaveHost.get(focusId);
+    if (parentHost) {
+      pinned.add(parentHost);
+      const siblings = hostEnclaves.get(parentHost);
+      if (siblings) {
+        for (const eid of siblings) pinned.add(eid);
+      }
+    }
+
     const distF = new Float32Array(MAX_COUNTRIES);
     for (let k = 0; k < countryIds.length; k++) {
       const cid = countryIds[k];
-      if (cid === focusId) continue;
+      if (pinned.has(cid) || enclaveHost.has(cid)) continue;
       const c = countriesById[cid];
       if (!c || c.cellCount === 0) continue;
-      const dx = c.cx - active.cx;
+      let dx = c.cx - active.cx;
+      dx -= Math.round(dx / width) * width;
       const dz = c.cz - active.cz;
       const d = Math.hypot(dx, dz);
       distF[cid] = d;
@@ -812,16 +900,19 @@ export async function createTerrain(scene) {
         const edge = borderEdges[e];
         const u = edge.u;
         const v = edge.v;
+        const uPinned = pinned.has(u);
+        const vPinned = pinned.has(v);
+        if ((uPinned && vPinned) || (!uPinned && enclaveHost.has(u)) || (!vPinned && enclaveHost.has(v))) continue;
         const nx = edge.nx;
         const nz = edge.nz;
         const sep = (cached[v * 2] - cached[u * 2]) * nx + (cached[v * 2 + 1] - cached[u * 2 + 1]) * nz;
-        if (u === focusId) {
+        if (uPinned) {
           const need = 1.0 - sep;
           if (need > 0) {
             cached[v * 2] += nx * need;
             cached[v * 2 + 1] += nz * need;
           }
-        } else if (v === focusId) {
+        } else if (vPinned) {
           const need = 1.0 - sep;
           if (need > 0) {
             cached[u * 2] -= nx * need;
@@ -840,12 +931,113 @@ export async function createTerrain(scene) {
         }
       }
     }
+
+    // Enclaves riding inside a moving host inherit the host's exact push so they never clip
+    for (const [eid, hid] of enclaveHost) {
+      if (!pinned.has(eid)) {
+        cached[eid * 2] = cached[hid * 2];
+        cached[eid * 2 + 1] = cached[hid * 2 + 1];
+      }
+    }
+
     pushCache.set(focusId, cached);
     return cached;
   }
 
+  // Precompute ground-truth land coverage pyramid from the highest-resolution raster (levels[MAX_LEVEL]).
+  // Eliminates coarse land-dilation artifacts (merged island chains & closed straits) while letting inland
+  // interiors stay as bold base-scale blocks and coastal/archipelago cells subdivide adaptively via quadtree.
+  const QUAD_MAX_DEPTH = [1, 1, 1, 1, 0];
+  const levelData = levels.map(r => r.data);
+  const levelW = levels.map(r => r.width);
+  const levelH = levels.map(r => r.height);
+  const levelInvScale = levels.map((_, lvl) => 1 / (1 << lvl));
+  const maxSubPerCell = levels.map((_, lvl) => 1 << ((MAX_LEVEL - lvl) * 2));
+  const solidThreshold = maxSubPerCell.map(m => Math.ceil(m * 0.92));
+  const minSubThreshold = maxSubPerCell.map(m => (m >= 16 ? 3 : 1));
+  const neighborThreshold = maxSubPerCell.map((m, lvl) => (lvl < 2 ? (m >> 2) : minSubThreshold[lvl]));
+
+  const landCount = new Array(MAX_LEVEL + 1);
+  // Also mark small enclosed enclaves (e.g., Lesotho, Eswatini, Gambia, Brunei, San Marino) so the adaptive
+  // quadtree renders their crisp true silhouette instead of 2–3 chunky coarse cells at Level 0/1.
+  const smallEnclave = new Uint8Array(MAX_COUNTRIES);
+  for (const eid of enclaveHost.keys()) {
+    const c = countriesById[eid];
+    if (c && c.cellCount > 0 && c.cellCount < 2500) smallEnclave[eid] = 1;
+  }
+  const subdivideHint = new Array(MAX_LEVEL + 1);
+  {
+    // Level MAX_LEVEL - 1 (counts 0..4 from MAX_LEVEL)
+    const finest = levels[MAX_LEVEL];
+    const fd = finest.data;
+    const fW = finest.width;
+    const prevLvl = MAX_LEVEL - 1;
+    const pW = levelW[prevLvl];
+    const pH = levelH[prevLvl];
+    const lcPrev = new Uint8Array(pW * pH);
+    const shPrev = new Uint8Array(pW * pH);
+    for (let y = 0; y < pH; y++) {
+      const fy0 = (y << 1) * fW;
+      const fy1 = fy0 + fW;
+      const rowOff = y * pW;
+      for (let x = 0; x < pW; x++) {
+        const fx = x << 1;
+        let c = 0;
+        let enc = 0;
+        const i00 = (fy0 + fx) << 2;
+        const i10 = (fy0 + fx + 1) << 2;
+        const i01 = (fy1 + fx) << 2;
+        const i11 = (fy1 + fx + 1) << 2;
+        if (drawable[fd[i00]]) { c++; if (smallEnclave[fd[i00 + 2]]) enc = 1; }
+        if (drawable[fd[i10]]) { c++; if (smallEnclave[fd[i10 + 2]]) enc = 1; }
+        if (drawable[fd[i01]]) { c++; if (smallEnclave[fd[i01 + 2]]) enc = 1; }
+        if (drawable[fd[i11]]) { c++; if (smallEnclave[fd[i11 + 2]]) enc = 1; }
+        lcPrev[rowOff + x] = c;
+        shPrev[rowOff + x] = enc;
+      }
+    }
+    landCount[prevLvl] = lcPrev;
+    subdivideHint[prevLvl] = shPrev;
+
+    for (let lvl = prevLvl - 1; lvl >= 0; lvl--) {
+      const W = levelW[lvl];
+      const H = levelH[lvl];
+      const cW = levelW[lvl + 1];
+      const child = landCount[lvl + 1];
+      const childHint = subdivideHint[lvl + 1];
+      const cur = maxSubPerCell[lvl] > 255 ? new Uint16Array(W * H) : new Uint8Array(W * H);
+      const curHint = new Uint8Array(W * H);
+      for (let y = 0; y < H; y++) {
+        const cy0 = (y << 1) * cW;
+        const cy1 = cy0 + cW;
+        const rowOff = y * W;
+        for (let x = 0; x < W; x++) {
+          const cx = x << 1;
+          cur[rowOff + x] =
+            child[cy0 + cx] + child[cy0 + cx + 1] +
+            child[cy1 + cx] + child[cy1 + cx + 1];
+          curHint[rowOff + x] =
+            childHint[cy0 + cx] | childHint[cy0 + cx + 1] |
+            childHint[cy1 + cx] | childHint[cy1 + cx + 1];
+        }
+      }
+      landCount[lvl] = cur;
+      subdivideHint[lvl] = curHint;
+    }
+  }
+
+  function isRenderedNeighbor(lvl, x, y) {
+    if (y < 0 || y >= levelH[lvl]) return false;
+    const W = levelW[lvl];
+    const wx = ((x % W) + W) % W;
+    const cellIdx = y * W + wx;
+    if (!drawable[levelData[lvl][cellIdx << 2]]) return false;
+    if (lvl === MAX_LEVEL) return true;
+    return landCount[lvl][cellIdx] >= neighborThreshold[lvl];
+  }
+
   const templates = {
-    false: cullBottom(new THREE.BoxGeometry(0.86, TOP, 0.86).translate(0, TOP / 2, 0), 0.001),
+    false: cullBottom(new THREE.BoxGeometry(0.91, TOP, 0.91).translate(0, TOP / 2, 0), 0.001),
     true: detailGeometry(),
   };
 
@@ -855,7 +1047,7 @@ export async function createTerrain(scene) {
     geometry.setIndex(template.index.clone());
     for (const name of ['position', 'normal']) geometry.setAttribute(name, template.attributes[name].clone());
     const usage = dynamic ? THREE.DynamicDrawUsage : THREE.StaticDrawUsage;
-    const instAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    const instAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
     instAttr.setUsage(usage);
     geometry.setAttribute('aInst', instAttr);
     const colAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
@@ -869,110 +1061,192 @@ export async function createTerrain(scene) {
   }
 
   /**
-   * Populate an InstancedBufferGeometry from raster rectangle [left, right, top, bottom].
-   * Returns the number of drawable land instances written.
+   * Count exact adaptive quadtree instances in base-level rectangle [left, right, top, bottom].
    */
-  function fillGeometry(geometry, level, detail, left, right, top, bottom) {
-    const raster = levels[level];
-    const { data, width: W, height: H } = raster;
+  function countQuadInstances(baseLevel, left, right, top, bottom) {
+    const leafLevel = Math.min(MAX_LEVEL, baseLevel + QUAD_MAX_DEPTH[baseLevel]);
+    let count = 0;
+    function visitCount(lvl, x, y) {
+      const W = levelW[lvl];
+      const cellIdx = y * W + x;
+      const c = lvl === MAX_LEVEL
+        ? (drawable[levelData[lvl][cellIdx << 2]] ? 1 : 0)
+        : landCount[lvl][cellIdx];
+      if (c === 0) return;
+      if (lvl < leafLevel && (c < solidThreshold[lvl] || (lvl === 0 && subdivideHint[0][cellIdx]))) {
+        const nx = x << 1;
+        const ny = y << 1;
+        const nl = lvl + 1;
+        visitCount(nl, nx, ny);
+        visitCount(nl, nx + 1, ny);
+        visitCount(nl, nx, ny + 1);
+        visitCount(nl, nx + 1, ny + 1);
+        return;
+      }
+      if (c >= minSubThreshold[lvl] && drawable[levelData[lvl][cellIdx << 2]]) {
+        count++;
+      }
+    }
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        visitCount(baseLevel, x, y);
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Populate an InstancedBufferGeometry from base-level raster rectangle [left, right, top, bottom]
+   * using an adaptive multi-scale quadtree: solid inland interiors remain at baseLevel while coastal
+   * cells, narrow straits, and island chains subdivide up to QUAD_MAX_DEPTH[baseLevel] levels deeper.
+   * Returns the number of instances written, or -1 if capacity was exceeded.
+   */
+  function fillGeometry(geometry, baseLevel, detail, left, right, top, bottom, capacity) {
     const { aInst: instAttr, aColor: colAttr, aBorder: borderAttr } = geometry.attributes;
     const out = instAttr.array;
     const colOut = colAttr.array;
     const bOut = borderAttr.array;
-    const s = 2 ** level;
-    const invS = 1 / s;
     const halfW = width * 0.5;
     const halfR = rows * 0.5;
-    const extras = extraLut[level];
+    const baseW = levelW[baseLevel];
+    const invBaseScale = levelInvScale[baseLevel];
+    const extras = extraLut[baseLevel];
     const reliefScale = detail ? 0.20 : 0.25;
-    const stride = W << 2;
+    const leafLevel = Math.min(MAX_LEVEL, baseLevel + QUAD_MAX_DEPTH[baseLevel]);
     let n = 0;
+    let overflow = false;
 
-    for (let y = top; y < bottom; y++) {
-      const rowOffset = y * W;
-      const wz = (y + 0.5) * invS - halfR;
-      const hasNorth = y > 0;
+    function emitCell(lvl, x, y, cellIdx, xWrapShift) {
+      const data = levelData[lvl];
+      const i = cellIdx << 2;
+      const cover = data[i];
+      if (!drawable[cover]) return;
+      if (n >= capacity) {
+        overflow = true;
+        return;
+      }
+
+      const W = levelW[lvl];
+      const H = levelH[lvl];
+      const stride = W << 2;
+      const invS = levelInvScale[lvl];
+      const elevation = data[i + 1];
+      const countryId = data[i + 2];
+
       const hasSouth = y + 1 < H;
-      for (let x = left; x < right; x++) {
-        const i = (rowOffset + x) << 2;
-        const cover = data[i];
-        if (!drawable[cover]) continue;
-        const elevation = data[i + 1];
-        const countryId = data[i + 2];
-        const westDraw = x > 0 && drawable[data[i - 4]];
-        const eastDraw = x + 1 < W && drawable[data[i + 4]];
-        const northDraw = hasNorth && drawable[data[i - stride]];
-        const southDraw = hasSouth && drawable[data[i + stride]];
+      const wx = x > 0 ? x - 1 : W - 1;
+      const ex = x + 1 < W ? x + 1 : 0;
+      const rowBase = y * W;
+      const wIdx = (rowBase + wx) << 2;
+      const eIdx = (rowBase + ex) << 2;
 
-        const westElev = westDraw ? data[i - 3] : elevation;
-        const southElev = southDraw ? data[i + stride + 1] : elevation;
-        let relief = (2 * elevation - westElev - southElev) * (1 / 82);
-        if (relief < -0.44) relief = -0.44;
-        else if (relief > 0.44) relief = 0.44;
-        const shade = 1 + relief * reliefScale;
+      const westDraw = isRenderedNeighbor(lvl, wx, y);
+      const eastDraw = isRenderedNeighbor(lvl, ex, y);
+      const northDraw = isRenderedNeighbor(lvl, x, y - 1);
+      const southDraw = isRenderedNeighbor(lvl, x, y + 1);
 
-        let landMask = 0;
-        let southPerim = 0;
-        if (countryId > 0) {
-          const wCid = westDraw ? data[i - 2] : 0;
-          const eCid = eastDraw ? data[i + 6] : 0;
-          const nCid = northDraw ? data[i - stride + 2] : 0;
-          const sCid = southDraw ? data[i + stride + 2] : 0;
+      const westElev = westDraw ? data[wIdx + 1] : elevation;
+      const southElev = southDraw ? data[i + stride + 1] : elevation;
+      let relief = (2 * elevation - westElev - southElev) * (1 / 82);
+      if (relief < -0.44) relief = -0.44;
+      else if (relief > 0.44) relief = 0.44;
+      const shade = 1 + relief * reliefScale;
 
-          if (westDraw && wCid > 0 && wCid !== countryId) landMask |= 1;
-          if (eastDraw && eCid > 0 && eCid !== countryId) landMask |= 2;
-          if (northDraw && nCid > 0 && nCid !== countryId) landMask |= 4;
-          if (southDraw && sCid > 0 && sCid !== countryId) landMask |= 8;
+      let landMask = 0;
+      let southPerim = 0;
+      if (countryId > 0) {
+        const wCid = westDraw ? data[wIdx + 2] : 0;
+        const eCid = eastDraw ? data[eIdx + 2] : 0;
+        const nCid = northDraw ? data[i - stride + 2] : 0;
+        const sCid = southDraw ? data[i + stride + 2] : 0;
 
-          if (!southDraw || sCid !== countryId) {
-            if (southDraw && sCid > 0 && sCid !== countryId) {
-              southPerim = 1;
-            } else if (!hasSouth) {
-              southPerim = 1;
-            } else {
-              const hasS2 = y + 2 < H;
-              const s2Same = hasS2 && drawable[data[i + (stride << 1)]] && data[i + (stride << 1) + 2] === countryId;
-              const swSame = x > 0 && drawable[data[i + stride - 4]] && data[i + stride - 2] === countryId;
-              const seSame = x + 1 < W && drawable[data[i + stride + 4]] && data[i + stride + 6] === countryId;
-              if (!s2Same && !(swSame && seSame)) southPerim = 1;
-            }
+        if (westDraw && wCid > 0 && wCid !== countryId) landMask |= 1;
+        if (eastDraw && eCid > 0 && eCid !== countryId) landMask |= 2;
+        if (northDraw && nCid > 0 && nCid !== countryId) landMask |= 4;
+        if (southDraw && sCid > 0 && sCid !== countryId) landMask |= 8;
+
+        if (!southDraw || sCid !== countryId) {
+          if (southDraw && sCid > 0 && sCid !== countryId) {
+            southPerim = 1;
+          } else if (!hasSouth) {
+            southPerim = 1;
+          } else {
+            const nextRowBase = (y + 1) * W;
+            const s2Same = isRenderedNeighbor(lvl, x, y + 2) && data[i + (stride << 1) + 2] === countryId;
+            const swSame = isRenderedNeighbor(lvl, wx, y + 1) && data[((nextRowBase + wx) << 2) + 2] === countryId;
+            const seSame = isRenderedNeighbor(lvl, ex, y + 1) && data[((nextRowBase + ex) << 2) + 2] === countryId;
+            if (!s2Same && !(swSame && seSame)) southPerim = 1;
           }
         }
+      }
 
-        const o = n * 3;
-        out[o] = (x + 0.5) * invS - halfW;
-        out[o + 1] = wz;
-        out[o + 2] = extras[elevation];
+      const o4 = n * 4;
+      out[o4] = (x + 0.5) * invS - halfW + xWrapShift;
+      out[o4 + 1] = (y + 0.5) * invS - halfR;
+      out[o4 + 2] = extras[elevation];
+      out[o4 + 3] = invS;
 
-        const lutIdx = ((cover << 8) + elevation) * 3;
-        let cr = colorLutLin[lutIdx] * shade;
-        let cg = colorLutLin[lutIdx + 1] * shade;
-        let cb = colorLutLin[lutIdx + 2] * shade;
-        if (countryId > 0 && elevation > 26) {
-          const aw = alpineWeightLut[elevation];
-          const at = ALPINE_COUNTRY_TINT[countryColorIdx[countryId]];
-          cr *= 1 + (at[0] - 1) * aw;
-          cg *= 1 + (at[1] - 1) * aw;
-          cb *= 1 + (at[2] - 1) * aw;
-        }
-        colOut[o] = cr;
-        colOut[o + 1] = cg;
-        colOut[o + 2] = cb;
+      const o3 = n * 3;
+      const lutIdx = ((cover << 8) + elevation) * 3;
+      let cr = colorLutLin[lutIdx] * shade;
+      let cg = colorLutLin[lutIdx + 1] * shade;
+      let cb = colorLutLin[lutIdx + 2] * shade;
+      if (countryId > 0 && elevation > 26) {
+        const aw = alpineWeightLut[elevation];
+        const at = ALPINE_COUNTRY_TINT[countryColorIdx[countryId]];
+        cr *= 1 + (at[0] - 1) * aw;
+        cg *= 1 + (at[1] - 1) * aw;
+        cb *= 1 + (at[2] - 1) * aw;
+      }
+      colOut[o3] = cr;
+      colOut[o3 + 1] = cg;
+      colOut[o3 + 2] = cb;
 
-        const o4 = n * 4;
-        bOut[o4] = countryId;
-        bOut[o4 + 1] = landMask;
-        bOut[o4 + 2] = southPerim;
-        bOut[o4 + 3] = landMask > 0 ? 1 : 0;
-        n++;
+      bOut[o4] = countryId;
+      bOut[o4 + 1] = landMask;
+      bOut[o4 + 2] = southPerim;
+      bOut[o4 + 3] = landMask > 0 ? 1 : 0;
+      n++;
+    }
+
+    function visit(lvl, x, y, xWrapShift) {
+      if (overflow) return;
+      const W = levelW[lvl];
+      const cellIdx = y * W + x;
+      const c = lvl === MAX_LEVEL
+        ? (drawable[levelData[lvl][cellIdx << 2]] ? 1 : 0)
+        : landCount[lvl][cellIdx];
+      if (c === 0) return;
+      if (lvl < leafLevel && (c < solidThreshold[lvl] || (lvl === 0 && subdivideHint[0][cellIdx]))) {
+        const nx = x << 1;
+        const ny = y << 1;
+        const nl = lvl + 1;
+        visit(nl, nx, ny, xWrapShift);
+        visit(nl, nx + 1, ny, xWrapShift);
+        visit(nl, nx, ny + 1, xWrapShift);
+        visit(nl, nx + 1, ny + 1, xWrapShift);
+        return;
+      }
+      if (c >= minSubThreshold[lvl]) {
+        emitCell(lvl, x, y, cellIdx, xWrapShift);
       }
     }
+
+    for (let y = top; y < bottom && !overflow; y++) {
+      for (let x = left; x < right && !overflow; x++) {
+        const bx = ((x % baseW) + baseW) % baseW;
+        const xWrapShift = (x - bx) * invBaseScale;
+        visit(baseLevel, bx, y, xWrapShift);
+      }
+    }
+
+    if (overflow) return -1;
 
     instAttr.clearUpdateRanges();
     colAttr.clearUpdateRanges();
     borderAttr.clearUpdateRanges();
     if (n > 0) {
-      instAttr.addUpdateRange(0, n * 3);
+      instAttr.addUpdateRange(0, n * 4);
       colAttr.addUpdateRange(0, n * 3);
       borderAttr.addUpdateRange(0, n * 4);
       instAttr.needsUpdate = true;
@@ -985,11 +1259,12 @@ export async function createTerrain(scene) {
 
   /**
    * Double-buffered single-draw-call layer per dynamic level:
-   * - Level 0 uses a single static mesh covering all of Asia (never rewritten after startup).
+   * - Level 0 uses a single static quadtree mesh covering all of Asia (never rewritten after startup).
    * - Levels 1–4 each own TWO pre-allocated InstancedBufferGeometry meshes (ping-pong A/B)
    *   sharing one material. Refilling swaps to the idle buffer so we NEVER overwrite an
    *   in-flight VBO, keeping draw calls at 1 per level and avoiding tile overdraw completely.
    */
+  const DYNAMIC_INITIAL_CAP = [0, 56000, 36000, 36000, 36000];
   const levelInfos = levels.map((raster, level) => {
     const scale = 2 ** level;
     const detail = level >= 2;
@@ -1008,22 +1283,25 @@ export async function createTerrain(scene) {
     };
 
     if (staticFull) {
-      let landCount = 0;
-      const d0 = raster.data;
-      for (let i = 0; i < d0.length; i += 4) {
-        if (drawable[d0[i]]) landCount++;
+      const exactCount = Math.max(1, countQuadInstances(0, 0, raster.width, 0, raster.height));
+      const geometry = createInstancedGeometry(false, exactCount, false);
+      fillGeometry(geometry, 0, false, 0, raster.width, 0, raster.height, exactCount);
+      // Share one static VBO across wrapped world copies (-2W..+2W); only copies inside the horizontal frustum draw
+      info.twinMeshes = [];
+      for (let k = -2; k <= 2; k++) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.x = k * width;
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        scene.add(mesh);
+        info.twinMeshes.push({ mesh, offsetX: k * width });
       }
-      const geometry = createInstancedGeometry(false, Math.max(1, landCount), false);
-      fillGeometry(geometry, 0, false, 0, raster.width, 0, raster.height);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.frustumCulled = false;
-      mesh.visible = false;
-      scene.add(mesh);
-      info.slots.push({ mesh, geometry, capacity: Math.max(1, landCount) });
+      info.staticVisible = false;
+      info.slots.push({ mesh: info.twinMeshes[2].mesh, geometry, capacity: exactCount });
       info.rect = [0, raster.width, 0, raster.height];
     } else {
-      // Pre-allocate above the 1.22× hysteresis ceiling so dragging/zooming never reallocates VBOs
-      const initialCap = detail ? Math.ceil(DETAIL_BUDGET * 1.35) : Math.ceil(REGION_BUDGET * 1.35);
+      // Pre-allocate above the 1.22× hysteresis + quadtree coastal ceiling so dragging/zooming never reallocates VBOs
+      const initialCap = DYNAMIC_INITIAL_CAP[level] || Math.ceil(DETAIL_BUDGET * 1.5);
       for (let b = 0; b < 2; b++) {
         const geometry = createInstancedGeometry(detail, initialCap, true);
         const mesh = new THREE.Mesh(geometry, material);
@@ -1036,9 +1314,29 @@ export async function createTerrain(scene) {
     return info;
   });
 
+  let lastViewCenterX = 0;
+  let lastViewHalfX = width * 0.5;
+
+  function updateStaticTwins(centerX, halfX) {
+    const info = levelInfos[0];
+    const vis = info.staticVisible;
+    const minX = centerX - halfX;
+    const maxX = centerX + halfX;
+    const pad = width * 0.5 + 8;
+    for (let i = 0; i < info.twinMeshes.length; i++) {
+      const twin = info.twinMeshes[i];
+      twin.mesh.visible = vis && (twin.offsetX + pad >= minX && twin.offsetX - pad <= maxX);
+    }
+  }
+
   function setLevelVisibility(level, visible) {
     if (level < 0) return;
     const info = levelInfos[level];
+    if (info.staticFull) {
+      info.staticVisible = visible;
+      updateStaticTwins(lastViewCenterX, lastViewHalfX);
+      return;
+    }
     if (!visible) {
       for (let i = 0; i < info.slots.length; i++) info.slots[i].mesh.visible = false;
     } else {
@@ -1050,27 +1348,48 @@ export async function createTerrain(scene) {
 
   function refillLevel(info, rect) {
     const [left, right, top, bottom] = rect;
-    const needed = (right - left) * (bottom - top);
     // Swap to the idle buffer (ping-pong) so we never stall on an in-flight GPU VBO
     const nextIdx = info.slots.length > 1 ? (info.activeIdx ^ 1) : 0;
     const prevSlot = info.slots[info.activeIdx];
     const nextSlot = info.slots[nextIdx];
 
-    if (needed > nextSlot.capacity) {
-      const nextCap = Math.ceil(needed * 1.2);
+    let written = fillGeometry(nextSlot.geometry, info.level, info.detail, left, right, top, bottom, nextSlot.capacity);
+    while (written < 0) {
+      const nextCap = Math.ceil(nextSlot.capacity * 1.6);
       const newGeo = createInstancedGeometry(info.detail, nextCap, true);
       nextSlot.mesh.geometry.dispose();
       nextSlot.mesh.geometry = newGeo;
       nextSlot.geometry = newGeo;
       nextSlot.capacity = nextCap;
+      written = fillGeometry(nextSlot.geometry, info.level, info.detail, left, right, top, bottom, nextSlot.capacity);
     }
 
-    fillGeometry(nextSlot.geometry, info.level, info.detail, left, right, top, bottom);
     const wasVisible = prevSlot.mesh.visible;
     prevSlot.mesh.visible = false;
+    nextSlot.mesh.position.x = 0;
     nextSlot.mesh.visible = wasVisible;
     info.activeIdx = nextIdx;
     info.rect = rect;
+  }
+
+  function shiftHorizontal(shiftX) {
+    if (!shiftX) return;
+    lastViewCenterX += shiftX;
+    for (let lvl = 0; lvl < levelInfos.length; lvl++) {
+      const info = levelInfos[lvl];
+      const local = info.material.userData.local;
+      local.uTransCenter.value.x += shiftX;
+      local.uAppearC.value.x += shiftX;
+      if (!info.staticFull && info.rect) {
+        const shiftCells = Math.round(shiftX * info.scale);
+        info.rect[0] += shiftCells;
+        info.rect[1] += shiftCells;
+        info.slots[info.activeIdx].mesh.position.x += shiftX;
+      }
+    }
+    if (levelInfos[0].staticVisible) {
+      updateStaticTwins(lastViewCenterX, lastViewHalfX);
+    }
   }
 
   let currentLevel = -1;
@@ -1125,17 +1444,31 @@ export async function createTerrain(scene) {
       return { vis: full, rect: full };
     }
     const scale = 2 ** level;
+    let vLeft = Math.floor((view.center.x - view.halfX + width * 0.5) * scale) - 2;
+    let vRight = Math.ceil((view.center.x + view.halfX + width * 0.5) * scale) + 2;
+    if (vRight - vLeft > raster.width) {
+      const mid = Math.round((vLeft + vRight) * 0.5);
+      vLeft = mid - (raster.width >> 1);
+      vRight = vLeft + raster.width;
+    }
     const vis = [
-      Math.max(0, Math.floor((view.center.x - view.halfX + width * 0.5) * scale) - 2),
-      Math.min(raster.width, Math.ceil((view.center.x + view.halfX + width * 0.5) * scale) + 2),
+      vLeft,
+      vRight,
       Math.max(0, Math.floor((view.center.z - view.halfZ + rows * 0.5) * scale) - 2),
       Math.min(raster.height, Math.ceil((view.center.z + view.halfZ + rows * 0.5) * scale) + 6),
     ];
     const mx = Math.ceil((vis[1] - vis[0]) * WINDOW_MARGIN);
     const mz = Math.ceil((vis[3] - vis[2]) * WINDOW_MARGIN);
+    let rLeft = vis[0] - mx;
+    let rRight = vis[1] + mx;
+    if (rRight - rLeft > raster.width) {
+      const mid = Math.round((rLeft + rRight) * 0.5);
+      rLeft = mid - (raster.width >> 1);
+      rRight = rLeft + raster.width;
+    }
     const rect = [
-      Math.max(0, vis[0] - mx),
-      Math.min(raster.width, vis[1] + mx),
+      rLeft,
+      rRight,
       Math.max(0, vis[2] - mz),
       Math.min(raster.height, vis[3] + mz),
     ];
@@ -1152,6 +1485,11 @@ export async function createTerrain(scene) {
    * Returns true if a transition is active.
    */
   function update(view) {
+    lastViewCenterX = view.center.x;
+    lastViewHalfX = view.halfX;
+    if (levelInfos[0].staticVisible) {
+      updateStaticTwins(lastViewCenterX, lastViewHalfX);
+    }
     let active = false;
 
     if (outgoingLevel >= 0) {
@@ -1245,8 +1583,51 @@ export async function createTerrain(scene) {
     return currentLevel >= 0 ? levelInfos[currentLevel] : null;
   }
 
-  function buildCell(level, scale, x, y) {
-    const raster = levels[level];
+  const quadHit = { lvl: 0, gx: 0, gy: 0, idx: 0, wrapOffsetX: 0 };
+  function resolveQuadAt(baseLevel, wx, wz) {
+    const halfW = width * 0.5;
+    const halfR = rows * 0.5;
+    const wrappedX = ((((wx + halfW) % width) + width) % width) - halfW;
+    const wrapOffsetX = Math.round((wx - wrappedX) / width) * width;
+    const leafLevel = Math.min(MAX_LEVEL, baseLevel + QUAD_MAX_DEPTH[baseLevel]);
+    let lvl = baseLevel;
+    let s = 1 << lvl;
+    let gx = Math.floor((wrappedX + halfW) * s);
+    if (gx >= levelW[lvl]) gx = 0;
+    let gy = Math.floor((wz + halfR) * s);
+    if (gx < 0 || gy < 0 || gx >= levelW[lvl] || gy >= levelH[lvl]) return false;
+
+    while (true) {
+      const cellIdx = gy * levelW[lvl] + gx;
+      const c = lvl === MAX_LEVEL
+        ? (drawable[levelData[lvl][cellIdx << 2]] ? 1 : 0)
+        : landCount[lvl][cellIdx];
+      if (c === 0) return false;
+      if (lvl < leafLevel && (c < solidThreshold[lvl] || (lvl === 0 && subdivideHint[0][cellIdx]))) {
+        lvl++;
+        s = 1 << lvl;
+        gx = Math.floor((wrappedX + halfW) * s);
+        if (gx >= levelW[lvl]) gx = levelW[lvl] - 1;
+        gy = Math.floor((wz + halfR) * s);
+        if (gx < 0 || gy < 0 || gx >= levelW[lvl] || gy >= levelH[lvl]) return false;
+        continue;
+      }
+      if (c < minSubThreshold[lvl]) return false;
+      const pixIdx = cellIdx << 2;
+      if (!drawable[levelData[lvl][pixIdx]]) return false;
+      quadHit.lvl = lvl;
+      quadHit.gx = gx;
+      quadHit.gy = gy;
+      quadHit.idx = pixIdx;
+      quadHit.wrapOffsetX = wrapOffsetX;
+      return true;
+    }
+  }
+
+  function buildCell(baseLevel, childLevel, x, y, wrapOffsetX = 0) {
+    const raster = levels[childLevel];
+    const scale = 1 << childLevel;
+    const baseScale = 1 << baseLevel;
     const i = (y * raster.width + x) << 2;
     const cover = raster.data[i];
     if (!drawable[cover]) return null;
@@ -1254,50 +1635,50 @@ export async function createTerrain(scene) {
     const countryId = raster.data[i + 2];
     const lon = bounds.west + (x + 0.5) * (bounds.east - bounds.west) / raster.width;
     return {
-      level, scale, x, y, cover, elevation, countryId,
-      key: `${level}:${x}:${y}`,
-      cx: (x + 0.5) / scale - width * 0.5,
+      level: childLevel,
+      baseLevel,
+      scale,
+      baseScale,
+      x,
+      y,
+      cover,
+      elevation,
+      countryId,
+      key: `${baseLevel}:${childLevel}:${x}:${y}`,
+      cx: (x + 0.5) / scale - width * 0.5 + wrapOffsetX,
       cz: (y + 0.5) / scale - rows * 0.5,
-      top: worldTopLut[level][elevation],
+      top: worldTopLut[baseLevel][elevation],
       lon: lon > 180 ? lon - 360 : lon,
-      lat: bounds.north - (y + 0.5) * (bounds.north - bounds.south) / raster.height,
+      lat: invMercY(MERC_NORTH + ((y + 0.5) / raster.height) * MERC_SPAN),
       cellDeg: (bounds.east - bounds.west) / raster.width,
     };
   }
 
-  function cellAt(wx, wz, { level, scale }) {
-    const raster = levels[level];
-    const x = Math.floor((wx + width * 0.5) * scale);
-    const y = Math.floor((wz + rows * 0.5) * scale);
-    if (x < 0 || y < 0 || x >= raster.width || y >= raster.height) return null;
-    return buildCell(level, scale, x, y);
+  function cellAt(wx, wz, { level }) {
+    if (!resolveQuadAt(level, wx, wz)) return null;
+    return buildCell(level, quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.wrapOffsetX);
   }
 
   /**
-   * Zero-allocation voxel raymarcher: reads typed arrays directly and skips duplicate grid cells,
-   * only allocating a cell object once upon an actual hit.
+   * Zero-allocation quadtree voxel raymarcher: walks the exact same adaptive quadtree as fillGeometry
+   * so hovering open water between subdivided islands returns null and hovering tiny islets hits cleanly.
    */
   const pickCandidates = [];
   function pickRay(origin, direction, selCountryId, activePlateLiftCells) {
     const surface = surfaceAt();
     if (!surface) return null;
-    const { level, scale, maxTop } = surface;
-    const raster = levels[level];
-    const data = raster.data;
-    const W = raster.width;
-    const H = raster.height;
+    const { level, scale: baseScale, maxTop } = surface;
     const tops = worldTopLut[level];
-    const halfW = width * 0.5;
-    const halfR = rows * 0.5;
-    const invScale = 1 / scale;
+    const invBaseScale = 1 / baseScale;
+    const effectiveScale = 1 << Math.min(MAX_LEVEL, level + QUAD_MAX_DEPTH[level]);
 
-    const yTop = (maxTop + 3.5) * invScale;
+    const yTop = (maxTop + 4.5) * invBaseScale;
     const sTop = (yTop - origin.y) / direction.y;
     const sBottom = (0 - origin.y) / direction.y;
     const horizontal = Math.hypot(direction.x, direction.z) * Math.abs(sBottom - sTop);
-    const steps = Math.min(320, Math.ceil(horizontal * scale * 2.5) + 2);
+    const steps = Math.min(400, Math.ceil(horizontal * effectiveScale * 1.8) + 2);
     const ds = (sBottom - sTop) / steps;
-    const pushes = shared.uCountryPush.value;
+    const pushes = countryPush;
 
     const ox = origin.x, oy = origin.y, oz = origin.z;
     const dx = direction.x, dy = direction.y, dz = direction.z;
@@ -1305,40 +1686,35 @@ export async function createTerrain(scene) {
     if (selCountryId > 0) {
       const p = pushes[selCountryId];
       const px = p.x, pz = p.y;
-      const liftWorld = activePlateLiftCells(selCountryId) * invScale;
-      let lastX = -1, lastY = -1;
+      const liftWorld = activePlateLiftCells(selCountryId) * invBaseScale;
       for (let i = 0; i <= steps; i++) {
         const s = sTop + ds * i;
         const rx = ox + dx * s - px;
         const ry = oy + dy * s;
         const rz = oz + dz * s - pz;
-        const gx = Math.floor((rx + halfW) * scale);
-        const gy = Math.floor((rz + halfR) * scale);
-        if (gx < 0 || gy < 0 || gx >= W || gy >= H) continue;
-        if (gx === lastX && gy === lastY) {
-          // Still check height because ry decreases along the ray
-          const idx = (gy * W + gx) << 2;
-          if (drawable[data[idx]] && data[idx + 2] === selCountryId && ry <= tops[data[idx + 1]] + liftWorld) {
-            return buildCell(level, scale, gx, gy);
+        if (resolveQuadAt(level, rx, rz)) {
+          const hitData = levelData[quadHit.lvl];
+          if (hitData[quadHit.idx + 2] === selCountryId && ry <= tops[hitData[quadHit.idx + 1]] + liftWorld) {
+            return buildCell(level, quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.wrapOffsetX);
           }
-          continue;
-        }
-        lastX = gx;
-        lastY = gy;
-        const idx = (gy * W + gx) << 2;
-        if (drawable[data[idx]] && data[idx + 2] === selCountryId && ry <= tops[data[idx + 1]] + liftWorld) {
-          return buildCell(level, scale, gx, gy);
         }
       }
       return null;
     }
 
     pickCandidates.length = 0;
-    if (shared.uFocusAmt.value > 0.02) {
+    const focusCid = shared.uFocusCountry.value;
+    const focusAmt = shared.uFocusAmt.value;
+    const otherCompressVal = focusCid > 0 && focusAmt > 0.002
+      ? 1 - (1 - (0.76 - 0.10 * shared.uLockedAmt.value)) * focusAmt
+      : 1;
+
+    if (focusAmt > 0.02) {
       const tx0 = ox + dx * sTop, tz0 = oz + dz * sTop;
       const tx1 = ox + dx * sBottom, tz1 = oz + dz * sBottom;
       const rMinX = Math.min(tx0, tx1) - 1.0;
       const rMaxX = Math.max(tx0, tx1) + 1.0;
+      const rMidX = 0.5 * (rMinX + rMaxX);
       const rMinZ = Math.min(tz0, tz1) - 1.0;
       const rMaxZ = Math.max(tz0, tz1) + 1.0;
       for (let k = 0; k < countryIds.length; k++) {
@@ -1347,7 +1723,9 @@ export async function createTerrain(scene) {
         if (p.x * p.x + p.y * p.y < 0.04) continue;
         const c = countriesById[cid];
         if (!c || c.cellCount === 0) continue;
-        if (c.maxX + p.x < rMinX || c.minX + p.x > rMaxX || c.maxZ + p.y < rMinZ || c.minZ + p.y > rMaxZ) continue;
+        const cMidX = 0.5 * (c.minX + c.maxX) + p.x;
+        const shift = Math.round((rMidX - cMidX) / width) * width;
+        if (c.maxX + p.x + shift < rMinX || c.minX + p.x + shift > rMaxX || c.maxZ + p.y < rMinZ || c.minZ + p.y > rMaxZ) continue;
         pickCandidates.push(cid);
       }
     }
@@ -1359,18 +1737,15 @@ export async function createTerrain(scene) {
       const ry = oy + dy * s;
       const rz = oz + dz * s;
 
-      const gx = Math.floor((rx + halfW) * scale);
-      const gy = Math.floor((rz + halfR) * scale);
-      if (gx >= 0 && gy >= 0 && gx < W && gy < H) {
-        const idx = (gy * W + gx) << 2;
-        if (drawable[data[idx]]) {
-          const cid = data[idx + 2];
-          const p = cid > 0 ? pushes[cid] : null;
-          if (!p || p.x * p.x + p.y * p.y < 0.09) {
-            const liftWorld = activePlateLiftCells(cid) * invScale;
-            if (ry <= tops[data[idx + 1]] + liftWorld) {
-              return buildCell(level, scale, gx, gy);
-            }
+      if (resolveQuadAt(level, rx, rz)) {
+        const hitData = levelData[quadHit.lvl];
+        const cid = hitData[quadHit.idx + 2];
+        const p = cid > 0 ? pushes[cid] : null;
+        if (!p || p.x * p.x + p.y * p.y < 0.09) {
+          const liftWorld = activePlateLiftCells(cid) * invBaseScale;
+          const comp = focusCid > 0 && cid !== focusCid ? otherCompressVal : 1;
+          if (ry <= tops[hitData[quadHit.idx + 1]] * comp + liftWorld) {
+            return buildCell(level, quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.wrapOffsetX);
           }
         }
       }
@@ -1378,12 +1753,12 @@ export async function createTerrain(scene) {
       for (let k = 0; k < candLen; k++) {
         const cid = pickCandidates[k];
         const p = pushes[cid];
-        const sx = Math.floor((rx - p.x + halfW) * scale);
-        const sy = Math.floor((rz - p.y + halfR) * scale);
-        if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
-        const idx = (sy * W + sx) << 2;
-        if (drawable[data[idx]] && data[idx + 2] === cid && ry <= tops[data[idx + 1]]) {
-          return buildCell(level, scale, sx, sy);
+        if (resolveQuadAt(level, rx - p.x, rz - p.y)) {
+          const hitData = levelData[quadHit.lvl];
+          const comp = focusCid > 0 && cid !== focusCid ? otherCompressVal : 1;
+          if (hitData[quadHit.idx + 2] === cid && ry <= tops[hitData[quadHit.idx + 1]] * comp) {
+            return buildCell(level, quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.wrapOffsetX);
+          }
         }
       }
     }
@@ -1407,6 +1782,7 @@ export async function createTerrain(scene) {
 
   return {
     update,
+    shiftHorizontal,
     cellAt,
     pickRay,
     surfaceAt,
@@ -1414,6 +1790,7 @@ export async function createTerrain(scene) {
     countriesById,
     countryIds,
     getPushDirections,
+    isEnclave: cid => enclaveHost.has(cid),
     get level() { return currentLevel >= 0 ? currentLevel : 0; },
     get scale() { return currentLevel >= 0 ? levelInfos[currentLevel].scale : 1; },
     get detail() { return currentLevel >= 0 ? levelInfos[currentLevel].detail : false; },
