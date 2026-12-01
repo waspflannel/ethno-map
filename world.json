@@ -3,5 +3,5 @@
   "rows": 256,
   "maxLevel": 4,
   "projection": "mercator",
-  "bounds": { "west": -180, "east": 180, "north": 82, "south": -72 }
+  "bounds": { "west": -180, "east": 180, "north": 84.5, "south": -72 }
 }

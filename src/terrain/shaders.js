@@ -1,0 +1,363 @@
+import * as THREE from 'three';
+import { width, rows } from '../config/worldConfig.js';
+
+function createPushDataTexture() {
+  const data = new Uint8Array(width * rows * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 128;
+    data[i + 1] = 128;
+    data[i + 2] = 128;
+    data[i + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, width, rows, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export const shared = {
+  uTime: { value: 0 },
+  uWorldW: { value: width },
+  uWorldH: { value: rows },
+  uHover: { value: new THREE.Vector2(1e5, 1e5) },
+  uHoverAmt: { value: 0 },
+  uHoverCore: { value: 1.65 },
+  uHoverSpread: { value: 5.8 },
+  uHoverScale: { value: 0.55 },
+  uHoverLift: { value: 2.2 },
+  uRipple: { value: new THREE.Vector4(0, 0, -100, 0) },
+  uBorderSeam: { value: 1 },
+  uFocusCountry: { value: 0 },
+  uFocusAmt: { value: 0 },
+  uLockedAmt: { value: 0 },
+  uFocusCenter: { value: new THREE.Vector2(0, 0) },
+  uPlateLift: { value: 1.6 },
+  uPushPrev: { value: createPushDataTexture() },
+  uPushCurr: { value: createPushDataTexture() },
+  uPushPrevId: { value: 0 },
+  uPushCurrId: { value: 0 },
+  uPushWeightPrev: { value: 0 },
+  uPushWeightCurr: { value: 0 },
+};
+
+const VERT_HEAD = /* glsl */`
+attribute vec4 aInst;   // world x, world z, column extra height (base cells), horizontal cell size (world units)
+attribute vec3 aColor;  // precomputed linear RGB (hypsometric color + subtle hillshade)
+attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: southPerim, w: borderFlag
+uniform float uTime, uWorldW, uWorldH, uCell, uHoverAmt, uAppear, uAppearR;
+uniform float uHoverCore, uHoverSpread, uHoverScale, uHoverLift;
+uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
+uniform float uBorderSeam, uHalfSize, uDetail;
+uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
+uniform float uPushPrevId, uPushCurrId, uPushWeightPrev, uPushWeightCurr;
+uniform vec2 uHover, uAppearC, uTransCenter, uFocusCenter;
+uniform sampler2D uPushPrev, uPushCurr;
+uniform vec4 uRipple;
+varying vec3 vTint;
+varying float vCountryId;
+varying float vGlow;
+varying float vAO;
+varying float vTopFace;
+varying float vHeightFrac;
+varying float vDistFromTop;
+varying float vElevNorm;
+varying float vSouthPerim;
+varying vec2 vLocalXZ;
+varying vec2 vWorldXZ;
+varying vec3 vLocalNormal;
+varying vec4 vLandEdges;
+
+vec4 unpackMask4(float m) {
+  float f = floor(m + 0.5);
+  float w = mod(f, 2.0);
+  float e = mod(floor(f * 0.5), 2.0);
+  float n = mod(floor(f * 0.25), 2.0);
+  float s = mod(floor(f * 0.125), 2.0);
+  return vec4(w, e, n, s);
+}
+
+vec2 wrapDeltaXZ(vec2 a, vec2 b) {
+  vec2 d = a - b;
+  d.x -= floor(d.x / uWorldW + 0.5) * uWorldW;
+  return d;
+}
+`;
+
+const VERT_BODY = /* glsl */`
+vec3 transformed = position;
+float extra = aInst.z;
+float cellSize = aInst.w;
+float upper = step(0.41, position.y);
+transformed.y += extra * upper;
+
+vLocalXZ = position.xz / uHalfSize;
+vLocalNormal = normal;
+vTopFace = smoothstep(0.45, 0.82, normal.y);
+vHeightFrac = smoothstep(0.0, 0.82 + extra, transformed.y);
+vDistFromTop = max(0.0, (0.82 + extra) - transformed.y);
+vElevNorm = clamp(extra / mix(5.2, 3.2, uDetail), 0.0, 1.0);
+float elevLift = smoothstep(0.0, 7.5, extra) * 0.10;
+vAO = mix(0.56, 0.96, vHeightFrac) * mix(0.73, 1.07 + elevLift, vTopFace);
+vTint = aColor;
+vCountryId = aBorder.x;
+
+vec4 landEdges = unpackMask4(aBorder.y);
+vLandEdges = landEdges;
+vSouthPerim = aBorder.z;
+
+// Tectonic seam padding: asymmetrically retract faces touching a foreign country
+if (uBorderSeam > 0.001 && aBorder.w > 0.5) {
+  float singleTrim = mix(0.26, 0.23, uDetail) * uBorderSeam;
+  float dualTrim = mix(0.18, 0.16, uDetail) * uBorderSeam;
+  float tX = mix(singleTrim, dualTrim, landEdges.x * landEdges.y);
+  float tZ = mix(singleTrim, dualTrim, landEdges.z * landEdges.w);
+  float trimW = landEdges.x * tX;
+  float trimE = landEdges.y * tX;
+  float trimN = landEdges.z * tZ;
+  float trimS = landEdges.w * tZ;
+  float span = 2.0 * uHalfSize;
+  transformed.x = transformed.x * max(0.54, 1.0 - (trimW + trimE) / span) + 0.5 * (trimW - trimE);
+  transformed.z = transformed.z * max(0.54, 1.0 - (trimN + trimS) / span) + 0.5 * (trimN - trimS);
+}
+
+// Continuous harmonic parting field (collision-free across all countries + seamless ±180° wrap)
+vec2 pushOffset = vec2(0.0);
+if (uPushWeightPrev > 0.0005 || uPushWeightCurr > 0.0005) {
+  vec2 pushUv = vec2((aInst.x + uWorldW * 0.5) / uWorldW, (aInst.y + uWorldH * 0.5) / uWorldH);
+  if (uPushWeightPrev > 0.0005) {
+    float isPrevC = uPushPrevId > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uPushPrevId))) : 0.0;
+    vec2 prevV = (texture2D(uPushPrev, pushUv).rg * 255.0 - 128.0) * (1.0 / 127.0);
+    pushOffset += prevV * (1.0 - isPrevC) * uPushWeightPrev;
+  }
+  if (uPushWeightCurr > 0.0005) {
+    float isCurrC = uPushCurrId > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uPushCurrId))) : 0.0;
+    vec2 currV = (texture2D(uPushCurr, pushUv).rg * 255.0 - 128.0) * (1.0 / 127.0);
+    pushOffset += currV * (1.0 - isCurrC) * uPushWeightCurr;
+  }
+}
+vec2 displacedXZ = aInst.xy + pushOffset;
+vWorldXZ = displacedXZ;
+
+float isFocusC = uFocusCountry > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uFocusCountry))) : 0.0;
+float focusWeight = isFocusC * uFocusAmt;
+float otherWeight = (1.0 - isFocusC) * uFocusAmt;
+float plateLift = focusWeight * uPlateLift * mix(1.0, 1.28, uLockedAmt);
+float otherCompress = mix(1.0, mix(0.76, 0.66, uLockedAmt), otherWeight);
+
+// Localized cursor micro-lift
+float hero = 0.0;
+float collar = 0.0;
+if (uHoverAmt > 0.001) {
+  vec2 dc = wrapDeltaXZ(displacedXZ, uHover) / uCell;
+  float d2 = dot(dc, dc);
+  hero = exp(-d2 / max(uHoverCore * uHoverCore, 0.05));
+  float dome = exp(-d2 / max(uHoverSpread * uHoverSpread, 0.25));
+  collar = dome * (1.0 - hero * 0.65);
+}
+float lift = uHoverAmt * (hero * uHoverLift + collar * uHoverLift * 0.36);
+
+// Click ripple
+float wave = 0.0;
+float rt = uTime - uRipple.z;
+if (rt >= 0.0 && rt < 3.0) {
+  float rd = length(wrapDeltaXZ(displacedXZ, uRipple.xy)) / uCell;
+  float waveOffset = rd - rt * 26.0;
+  wave = exp(-waveOffset * waveOffset / 10.0) * exp(-rt * 1.9) * uRipple.w;
+  lift += wave * 0.65;
+}
+
+// Initial map reveal
+float grow = 1.0;
+float appearElapsed = uTime - uAppear;
+if (appearElapsed < 1.0) {
+  float delay = length(wrapDeltaXZ(aInst.xy, uAppearC)) / max(uAppearR, 0.001) * 0.32;
+  float a = clamp((appearElapsed - delay) / 0.48, 0.0, 1.0) - 1.0;
+  grow = 1.0 + 2.4 * a * a * a + 1.4 * a * a;
+}
+
+// Focal-point cascade for zoom LOD transitions
+float transScaleXZ = 1.0;
+float transScaleY = 1.0;
+float transShimmer = 0.0;
+if (uTransMode != 0.0) {
+  float normDist = clamp(length(wrapDeltaXZ(displacedXZ, uTransCenter)) / max(uTransRadius, 0.001), 0.0, 1.0);
+  float tDelay = uTransDir > 0.0 ? normDist * 0.34 : (1.0 - normDist) * 0.30;
+  float p = clamp((uTransTime - tDelay) / 0.60, 0.0, 1.0);
+  if (uTransMode < 0.0) {
+    float outP = clamp(p / 0.50, 0.0, 1.0);
+    float easeOut = outP * outP * (3.0 - 2.0 * outP);
+    transScaleXZ = mix(1.0, 0.50, easeOut) * step(outP, 0.999);
+    transScaleY = (1.0 - easeOut) * step(outP, 0.999);
+  } else {
+    float inP = clamp((p - 0.16) / 0.84, 0.0, 1.0);
+    float inv = inP - 1.0;
+    float pop = 1.0 + 1.55 * inv * inv * inv + 0.55 * inv * inv;
+    float easeXZ = inP * inP * (3.0 - 2.0 * inP);
+    transScaleXZ = mix(0.58, 1.0, easeXZ) * step(0.001, inP);
+    transScaleY = max(0.0, pop) * step(0.001, inP);
+    transShimmer = sin(inP * 3.14159265) * 0.20 * step(0.001, inP) * step(inP, 0.999);
+  }
+}
+
+float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.24) * uHoverAmt;
+transformed.xz *= (1.0 + hoverExpand) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ * cellSize;
+transformed.y = (transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY) * uCell;
+transformed.xz += displacedXZ;
+
+vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer;
+`;
+
+const FRAG_HEAD = /* glsl */`
+uniform float uTime, uWorldW, uBorderSeam, uDetail;
+uniform float uFocusCountry, uFocusAmt, uLockedAmt;
+uniform vec2 uFocusCenter;
+varying vec3 vTint;
+varying float vCountryId;
+varying float vGlow;
+varying float vAO;
+varying float vTopFace;
+varying float vHeightFrac;
+varying float vDistFromTop;
+varying float vElevNorm;
+varying float vSouthPerim;
+varying vec2 vLocalXZ;
+varying vec2 vWorldXZ;
+varying vec3 vLocalNormal;
+varying vec4 vLandEdges;
+
+vec2 wrapDeltaXZ(vec2 a, vec2 b) {
+  vec2 d = a - b;
+  d.x -= floor(d.x / uWorldW + 0.5) * uWorldW;
+  return d;
+}
+`;
+
+const FRAG_COLOR = /* glsl */`
+#include <color_fragment>
+vec3 tint = vTint * vAO;
+
+float isFocusC = uFocusCountry > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uFocusCountry))) : 0.0;
+float focusWeight = isFocusC * uFocusAmt;
+float otherWeight = (1.0 - isFocusC) * uFocusAmt;
+
+if (uFocusAmt > 0.002) {
+  float lumOther = dot(tint, vec3(0.299, 0.587, 0.114));
+  vec3 dimmedOther = mix(tint, vec3(lumOther) * vec3(0.76, 0.64, 0.88), 0.42) * mix(0.48, 0.36, uLockedAmt);
+  tint = mix(tint, dimmedOther, otherWeight);
+  tint *= mix(1.0, mix(1.10, 1.14, uLockedAmt), focusWeight);
+}
+
+// Camera-facing South front-face animated moving glow along the outer silhouette of the isolated country
+float perimRim = 0.0;
+float flowWave = 0.0;
+float surfaceSheen = 0.0;
+if (focusWeight > 0.002) {
+  float frontFace = smoothstep(0.45, 0.85, vLocalNormal.z);
+  float bandHeight = mix(2.2, 1.35, uDetail);
+  float crestBand = smoothstep(bandHeight, 0.0, vDistFromTop) * smoothstep(0.0, 0.16, vHeightFrac);
+  perimRim = vSouthPerim * frontFace * crestBand;
+
+  vec2 rel = wrapDeltaXZ(vWorldXZ, uFocusCenter);
+  float ang = atan(rel.y, rel.x);
+  float w1 = 0.5 + 0.5 * sin(rel.x * 0.24 - uTime * 3.2 + rel.y * 0.09);
+  float w2 = 0.5 + 0.5 * sin(ang * 3.0 - uTime * 2.4);
+  flowWave = pow(w1, 1.5) * 0.65 + pow(w2, 1.4) * 0.35;
+  float sweep = 0.5 + 0.5 * sin((rel.x * 0.15 + rel.y * 0.10) - uTime * 2.2);
+  surfaceSheen = pow(sweep, 3.2) * vTopFace * 0.10;
+}
+
+// Elevation-adaptive top-face obsidian ink seam + chamfer shadow along international frontiers
+if (uBorderSeam > 0.002) {
+  float highMask = smoothstep(0.08, 0.45, vElevNorm);
+  float topMask = smoothstep(0.35, 0.82, vTopFace);
+  float inkW = mix(mix(0.24, 0.46, highMask), mix(0.16, 0.30, highMask), uDetail);
+
+  float dW = vLandEdges.x > 0.5 ? (vLocalXZ.x + 1.0) : 2.0;
+  float dE = vLandEdges.y > 0.5 ? (1.0 - vLocalXZ.x) : 2.0;
+  float dN = vLandEdges.z > 0.5 ? (vLocalXZ.y + 1.0) : 2.0;
+  float dS = vLandEdges.w > 0.5 ? (1.0 - vLocalXZ.y) : 2.0;
+  float edgeDist = min(min(dW, dE), min(dN, dS));
+
+  float landTop = (1.0 - smoothstep(inkW * 0.40, inkW, edgeDist)) * topMask;
+  float innerRim = smoothstep(inkW * 0.72, inkW * 1.10, edgeDist)
+    * (1.0 - smoothstep(inkW * 1.10, inkW * 1.68, edgeDist)) * topMask;
+
+  float landWall = max(
+    max(vLandEdges.x * smoothstep(0.45, 0.90, -vLocalNormal.x),
+        vLandEdges.y * smoothstep(0.45, 0.90,  vLocalNormal.x)),
+    max(vLandEdges.z * smoothstep(0.45, 0.90, -vLocalNormal.z),
+        vLandEdges.w * smoothstep(0.45, 0.90,  vLocalNormal.z))
+  );
+  float seamMask = (1.0 - min(1.0, focusWeight * perimRim * 1.4)) * uBorderSeam;
+  vec3 obsidianInk = vec3(0.012, 0.005, 0.022);
+  tint = mix(tint, obsidianInk, mix(0.26, 0.92, highMask) * landTop * seamMask);
+  tint *= 1.0 - landWall * mix(0.26, 0.42, highMask) * seamMask;
+  tint += vec3(0.055, 0.042, 0.068) * innerRim * highMask * seamMask * (1.0 - otherWeight);
+}
+
+if (vGlow > 0.002) {
+  tint *= 1.0 + min(vGlow, 1.1) * mix(0.07, 0.14, vTopFace);
+}
+if (perimRim > 0.002 && focusWeight > 0.002) {
+  vec3 warmRim = mix(vec3(0.95, 0.58, 0.24), vec3(1.0, 0.76, 0.42), flowWave);
+  tint = mix(tint, warmRim, perimRim * focusWeight * mix(0.24, 0.34, uLockedAmt));
+}
+
+diffuseColor.rgb = tint;
+`;
+
+const FRAG_EMISSIVE = /* glsl */`
+#include <emissivemap_fragment>
+if (vGlow > 0.002) {
+  vec3 glowCol = vTint * mix(0.09, 0.18, vTopFace);
+  totalEmissiveRadiance += glowCol * min(vGlow, 1.10);
+}
+if (focusWeight > 0.002) {
+  vec3 auraTint = mix(vec3(1.0, 0.72, 0.38), vec3(1.0, 0.60, 0.20), uLockedAmt);
+  totalEmissiveRadiance += mix(vTint, auraTint, 0.45) * surfaceSheen * focusWeight;
+  if (perimRim > 0.002) {
+    vec3 baseEm = mix(vec3(0.96, 0.54, 0.18), vec3(0.98, 0.46, 0.12), uLockedAmt);
+    vec3 peakEm = vec3(1.0, 0.84, 0.50);
+    vec3 emCol = mix(baseEm, peakEm, flowWave * 0.75);
+    float emPower = mix(0.62, 0.82, uLockedAmt) * (0.55 + 0.65 * flowWave);
+    totalEmissiveRadiance += emCol * perimRim * focusWeight * emPower;
+  }
+}
+`;
+
+export function createVoxelMaterial(detail, cell) {
+  const material = new THREE.MeshPhongMaterial({
+    shininess: detail ? 34 : 10,
+    specular: new THREE.Color(detail ? '#3c2544' : '#1f1426'),
+  });
+  const local = {
+    uCell: { value: cell },
+    uHalfSize: { value: detail ? 0.45 : 0.455 },
+    uDetail: { value: detail ? 1.0 : 0.0 },
+    uAppear: { value: -100 },
+    uAppearC: { value: new THREE.Vector2() },
+    uAppearR: { value: 1 },
+    uTransMode: { value: 0 },
+    uTransDir: { value: 1 },
+    uTransTime: { value: 1 },
+    uTransCenter: { value: new THREE.Vector2() },
+    uTransRadius: { value: 40 },
+  };
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, shared, local);
+    shader.vertexShader = VERT_HEAD +
+      shader.vertexShader.replace('#include <begin_vertex>', VERT_BODY);
+    shader.fragmentShader = FRAG_HEAD + shader.fragmentShader
+      .replace('#include <color_fragment>', FRAG_COLOR)
+      .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
+  };
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v18' : 'voxel-phong-simple-v18');
+  material.userData.local = local;
+  return material;
+}

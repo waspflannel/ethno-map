@@ -8,7 +8,6 @@
   --text: #f1e4e8;
   --muted: #a993b6;
   --accent: #e06828;
-  --accent-soft: #bfa3f2;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -51,7 +50,7 @@ canvas:active { cursor: grabbing; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-/* Minimal top voxel-to-km scale readout + selected country chip */
+/* Minimal top voxel-to-km scale readout + locked country chip */
 #top-hud {
   position: fixed;
   z-index: 2;
@@ -115,7 +114,7 @@ canvas:active { cursor: grabbing; }
   flex: none;
 }
 
-/* Minimal bottom map controls: zoom, home, borders */
+/* Bottom map controls: zoom, home, borders */
 .controls-nav {
   bottom: 20px;
   left: 50%;
