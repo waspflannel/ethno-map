@@ -17,18 +17,35 @@
   <main id="map" aria-label="Interactive voxel map of Asia"></main>
   <div class="vignette" aria-hidden="true"></div>
 
-  <div id="scale-bar" class="panel" aria-label="Voxel scale">
-    <span id="voxel-scale"></span>
+  <div id="top-hud">
+    <div id="scale-bar" class="panel" aria-label="Voxel scale">
+      <span id="voxel-scale"></span>
+    </div>
+    <div id="country-chip" class="panel" hidden>
+      <span class="country-dot"></span>
+      <span id="country-chip-name"></span>
+      <span class="country-locked-meta" aria-hidden="true">· Locked</span>
+      <button id="country-clear" type="button" aria-label="Unlock country" title="Unlock country (Esc or click away)">×</button>
+    </div>
   </div>
 
   <nav class="panel controls-nav" aria-label="Map controls">
     <button id="plus" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
     <button id="minus" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
     <button id="reset" type="button" aria-label="Reset view" title="Reset view (0)">⌂</button>
+    <span class="nav-sep" aria-hidden="true"></span>
+    <button id="toggle-borders" class="nav-toggle active" type="button" aria-pressed="true" title="Toggle border seams (B)">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 3.5h4.2v9H2zM9.8 3.5H14v9H9.8z"/>
+        <path d="M8 2v12" stroke-dasharray="1.8 2" stroke-linecap="round" opacity="0.7"/>
+      </svg>
+      <span>Borders</span>
+    </button>
   </nav>
 
   <div id="tooltip" class="panel card" role="tooltip">
-    <div class="row head"><span class="sw"></span><strong data-name></strong></div>
+    <div class="row country-row" data-country-row><span class="country-dot"></span><strong data-country></strong></div>
+    <div class="row head"><span class="sw"></span><span class="biome-label" data-name></span></div>
     <div class="row"><span>Elevation</span><b data-elev></b></div>
   </div>
 

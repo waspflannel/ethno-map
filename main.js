@@ -7,6 +7,7 @@ import {
   rows,
   bounds,
   biomes,
+  COUNTRY_PALETTE,
   elevationBandFor,
   altitudeTintHex,
   shared,
@@ -215,7 +216,6 @@ async function start() {
     camera.left = -camera.right;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    renderer.getDrawingBufferSize(shared.uViewport.value);
     wake();
   }
 
@@ -306,25 +306,113 @@ async function start() {
   controls.addEventListener('start', () => { cancelResetFlight(); wake(); });
   controls.addEventListener('change', wake);
 
-  // ---------- picking & interaction ----------
+  // ---------- picking, border seam toggle & interaction ----------
   let terrain = null;
+  let bordersOn = true;
+  let hoverCountryId = 0;
+  let selCountryId = 0;
+  const bordersBtn = $('#toggle-borders');
+  const countryChip = $('#country-chip');
+  const countryChipName = $('#country-chip-name');
+
+  function setBordersOn(next) {
+    bordersOn = next;
+    bordersBtn.classList.toggle('active', next);
+    bordersBtn.setAttribute('aria-pressed', String(next));
+    wake(0.8);
+  }
+  bordersBtn.onclick = () => setBordersOn(!bordersOn);
+  $('#country-clear').onclick = () => clearSelection();
+
+  function updateCountryChip() {
+    const country = selCountryId && terrain ? terrain.countriesById[selCountryId] : null;
+    if (!country) {
+      countryChip.hidden = true;
+      return;
+    }
+    countryChip.style.setProperty('--country-swatch', COUNTRY_PALETTE[country.color]);
+    countryChipName.textContent = country.name;
+    countryChip.hidden = false;
+  }
+
   const rayPoint = new THREE.Vector3();
+  const rayTopPt = new THREE.Vector3();
+  const rayBotPt = new THREE.Vector3();
+  const pickCandidates = [];
+
+  function activePlateLiftCells(cid) {
+    if (!cid || cid !== shared.uFocusCountry.value) return 0;
+    return shared.uFocusAmt.value * shared.uPlateLift.value * lerp(1.0, 1.28, shared.uLockedAmt.value);
+  }
+
   function pick(ndc) {
     const surface = terrain?.surfaceAt(ndc);
     if (!surface) return null;
     raycaster.setFromCamera(ndc, camera);
     const { origin, direction } = raycaster.ray;
     const { scale, maxTop } = surface;
-    const yTop = (maxTop + 1.0) / scale;
+    const yTop = (maxTop + 3.5) / scale;
     const sTop = (yTop - origin.y) / direction.y;
     const sBottom = (0 - origin.y) / direction.y;
     const horizontal = Math.hypot(direction.x, direction.z) * Math.abs(sBottom - sTop);
     const steps = Math.min(400, Math.ceil(horizontal * scale * 4) + 2);
+    const pushes = shared.uCountryPush.value;
+
+    // When a country is locked, only pick voxels inside the locked country so clicking away unlocks cleanly.
+    if (selCountryId > 0) {
+      const p = pushes[selCountryId];
+      const liftWorld = activePlateLiftCells(selCountryId) / scale;
+      for (let i = 0; i <= steps; i++) {
+        const s = lerp(sTop, sBottom, i / steps);
+        rayPoint.copy(origin).addScaledVector(direction, s);
+        const cell = terrain.cellAt(rayPoint.x - p.x, rayPoint.z - p.y, surface);
+        if (cell && cell.countryId === selCountryId && rayPoint.y <= cell.top + liftWorld) return cell;
+      }
+      return null;
+    }
+
+    // Pre-filter any visibly pushed countries whose shifted bounding box overlaps this ray
+    pickCandidates.length = 0;
+    const hasPush = shared.uFocusAmt.value > 0.02;
+    if (hasPush) {
+      rayTopPt.copy(origin).addScaledVector(direction, sTop);
+      rayBotPt.copy(origin).addScaledVector(direction, sBottom);
+      const rMinX = Math.min(rayTopPt.x, rayBotPt.x) - 1.0;
+      const rMaxX = Math.max(rayTopPt.x, rayBotPt.x) + 1.0;
+      const rMinZ = Math.min(rayTopPt.z, rayBotPt.z) - 1.0;
+      const rMaxZ = Math.max(rayTopPt.z, rayBotPt.z) + 1.0;
+      const ids = terrain.countryIds;
+      for (let k = 0; k < ids.length; k++) {
+        const cid = ids[k];
+        const p = pushes[cid];
+        if (p.x * p.x + p.y * p.y < 0.04) continue;
+        const c = terrain.countriesById[cid];
+        if (!c || c.cellCount === 0) continue;
+        if (c.maxX + p.x < rMinX || c.minX + p.x > rMaxX || c.maxZ + p.y < rMinZ || c.minZ + p.y > rMaxZ) continue;
+        pickCandidates.push(cid);
+      }
+    }
+
     for (let i = 0; i <= steps; i++) {
       const s = lerp(sTop, sBottom, i / steps);
       rayPoint.copy(origin).addScaledVector(direction, s);
       const cell = terrain.cellAt(rayPoint.x, rayPoint.z, surface);
-      if (cell && rayPoint.y <= cell.top) return cell;
+      if (cell) {
+        const cid = cell.countryId || 0;
+        const p = cid > 0 ? pushes[cid] : null;
+        if (!p || p.x * p.x + p.y * p.y < 0.09) {
+          const liftWorld = activePlateLiftCells(cid) / scale;
+          if (rayPoint.y <= cell.top + liftWorld) return cell;
+        }
+      }
+      if (pickCandidates.length > 0) {
+        for (let k = 0; k < pickCandidates.length; k++) {
+          const cid = pickCandidates[k];
+          const p = pushes[cid];
+          const shifted = terrain.cellAt(rayPoint.x - p.x, rayPoint.z - p.y, surface);
+          if (shifted && shifted.countryId === cid && rayPoint.y <= shifted.top) return shifted;
+        }
+      }
     }
     return null;
   }
@@ -353,7 +441,8 @@ async function start() {
     down = null;
     if (moved > 5 || e.button !== 0) return;
     const cell = pick(toNdc(e));
-    if (cell) select(cell); else clearSelection();
+    if (cell && cell.countryId) select(cell);
+    else clearSelection();
   });
   canvas.addEventListener('dblclick', e => {
     zoomTo(zoomGoal * 2.4, toNdc(e), true);
@@ -363,32 +452,50 @@ async function start() {
     if (e.key === '+' || e.key === '=') zoomTo(zoomGoal * 1.85, null, true);
     else if (e.key === '-' || e.key === '_') zoomTo(zoomGoal / 1.85, null, true);
     else if (e.key === '0') resetView();
+    else if (e.key === 'b' || e.key === 'B') setBordersOn(!bordersOn);
     else if (e.key === 'Escape') clearSelection();
   });
 
   function select(cell) {
     selected = cell;
-    shared.uSel.value.set(cell.cx, cell.cz);
-    shared.uRipple.value.set(cell.cx, cell.cz, clock.elapsedTime, 1);
+    selCountryId = cell.countryId || 0;
+    const p = selCountryId > 0 ? shared.uCountryPush.value[selCountryId] : null;
+    const sx = cell.cx + (p ? p.x : 0);
+    const sz = cell.cz + (p ? p.y : 0);
+    shared.uSel.value.set(sx, sz);
+    shared.uRipple.value.set(sx, sz, clock.elapsedTime, 1);
     selAmt.x = 0; selAmt.v = 10; selAmt.target = 1;
+    updateCountryChip();
     wake(2);
   }
   function clearSelection() {
-    if (!selected) return;
+    if (!selected && !selCountryId) return;
     selected = null;
+    selCountryId = 0;
     selAmt.target = 0;
-    wake();
+    updateCountryChip();
+    wake(1.4);
   }
 
   // ---------- Minimal HUD (Top voxel scale + ephemeral hover tooltip) ----------
   const scaleReadout = $('#voxel-scale');
   const tooltip = $('#tooltip');
+  const countryRowEl = tooltip.querySelector('[data-country-row]');
+  const countryNameEl = tooltip.querySelector('[data-country]');
   const tip = { x: 0, y: 0, shown: false, placed: false, key: '' };
   const fmtElevation = e => e >= 255 ? '8,000+ m' : `${(e * 32).toLocaleString()} m`;
   const fmtKm = km => km >= 10 ? `${Math.round(km)} km` : `${km.toFixed(1)} km`;
   let lastScaleText = '';
 
   function fillTooltip(cell) {
+    const country = cell.countryId && terrain ? terrain.countriesById[cell.countryId] : null;
+    if (country) {
+      countryRowEl.hidden = false;
+      countryRowEl.style.setProperty('--country-swatch', COUNTRY_PALETTE[country.color]);
+      countryNameEl.textContent = country.name;
+    } else {
+      countryRowEl.hidden = true;
+    }
     const biome = biomes[cell.cover];
     const band = elevationBandFor(cell.elevation);
     const subColor = altitudeTintHex(biome.color, cell.elevation);
@@ -555,30 +662,97 @@ async function start() {
       if (transitioning) wake(0.7);
 
       // Skip heavy raymarch picking while flying/zooming rapidly so zoom animations stay locked at 60fps
+      let pushSettling = false;
       const cell = (pointerInside && !down && !resetFlight && !zoomingFast)
         ? pick(pointer)
         : (down ? hoverCell : null);
       if (cell?.key !== hoverCell?.key) {
-        if (cell && (!hoverCell || hoverAmt.x < 0.05)) hoverPos.set(cell.cx, cell.cz);
-        if (cell && hoverCell) { hoverAmt.v += 3.2; }
+        if (cell && (!hoverCell || hoverAmt.x < 0.05)) {
+          const p0 = cell.countryId ? shared.uCountryPush.value[cell.countryId] : null;
+          hoverPos.set(cell.cx + (p0 ? p0.x : 0), cell.cz + (p0 ? p0.y : 0));
+        }
+        if (cell && hoverCell) { hoverAmt.v += 2.2; }
         hoverCell = cell;
-        canvas.style.cursor = cell ? 'pointer' : '';
+        canvas.style.cursor = cell ? 'pointer' : (selCountryId ? 'zoom-out' : '');
       }
       hoverAmt.target = hoverCell ? 1 : 0;
       if (hoverCell) {
-        hoverTarget.set(hoverCell.cx, hoverCell.cz);
+        const hp = hoverCell.countryId ? shared.uCountryPush.value[hoverCell.countryId] : null;
+        hoverTarget.set(hoverCell.cx + (hp ? hp.x : 0), hoverCell.cz + (hp ? hp.y : 0));
         hoverPos.lerp(hoverTarget, damp(dt, 28));
       }
       shared.uHover.value.copy(hoverPos);
       shared.uHoverAmt.value = Math.max(0, hoverAmt.step(dt));
 
+      // Unified country isolation: locked country takes precedence, else hover isolates the country under cursor
+      const nextHovCountry = selCountryId ? 0 : (hoverCell?.countryId || 0);
+      hoverCountryId = nextHovCountry;
+      const targetFocusId = selCountryId || hoverCountryId;
+      if (targetFocusId > 0) {
+        shared.uFocusCountry.value = targetFocusId;
+      }
+
+      const kFocus = damp(dt, targetFocusId > 0 ? 11 : 7.5);
+      const kSeam = damp(dt, 12);
+      const focusTarget = targetFocusId > 0 ? 1 : 0;
+      const lockedTarget = selCountryId > 0 ? 1 : 0;
+      const seamTarget = bordersOn ? 1 : 0;
+
+      shared.uFocusAmt.value = lerp(shared.uFocusAmt.value, focusTarget, kFocus);
+      if (focusTarget === 0 && shared.uFocusAmt.value < 0.008) {
+        shared.uFocusAmt.value = 0;
+        shared.uFocusCountry.value = 0;
+      }
+      shared.uLockedAmt.value = lerp(shared.uLockedAmt.value, lockedTarget, damp(dt, 12));
+      if (Math.abs(shared.uLockedAmt.value - lockedTarget) < 0.005) shared.uLockedAmt.value = lockedTarget;
+
+      shared.uBorderSeam.value = lerp(shared.uBorderSeam.value, seamTarget, kSeam);
+      if (Math.abs(shared.uBorderSeam.value - seamTarget) < 0.004) shared.uBorderSeam.value = seamTarget;
+
       const hoverDetail = Math.log(camera.zoom) / Math.log(MAX_ZOOM);
       const zoomedOutWeight = Math.pow(1 - hoverDetail, 1.35);
-      shared.uHoverCore.value = lerp(0.62, 1.72, zoomedOutWeight);
-      shared.uHoverSpread.value = lerp(1.9, 6.2, zoomedOutWeight);
-      shared.uHoverScale.value = lerp(0.24, 0.92, zoomedOutWeight);
-      shared.uHoverLift.value = lerp(1.65, 7.6, zoomedOutWeight);
-      shared.uSelLift.value = lerp(0.85, 2.6, zoomedOutWeight);
+      shared.uHoverCore.value = lerp(0.58, 1.45, zoomedOutWeight);
+      shared.uHoverSpread.value = lerp(1.6, 4.4, zoomedOutWeight);
+      shared.uHoverScale.value = lerp(0.16, 0.44, zoomedOutWeight);
+      shared.uHoverLift.value = lerp(0.85, 2.2, zoomedOutWeight);
+      shared.uSelLift.value = lerp(0.45, 1.1, zoomedOutWeight);
+      shared.uPlateLift.value = lerp(0.55, 2.0, zoomedOutWeight);
+
+      // Update focused country center & smoothly push all other countries radially outward
+      const focusEntry = shared.uFocusCountry.value > 0 ? terrain.countriesById[shared.uFocusCountry.value] : null;
+      if (focusEntry && focusEntry.cellCount > 0) {
+        const kCenter = shared.uFocusAmt.value < 0.12 ? 1 : damp(dt, 14);
+        shared.uFocusCenter.value.x = lerp(shared.uFocusCenter.value.x, focusEntry.cx, kCenter);
+        shared.uFocusCenter.value.y = lerp(shared.uFocusCenter.value.y, focusEntry.cz, kCenter);
+      }
+
+      const pushes = shared.uCountryPush.value;
+      const ids = terrain.countryIds;
+      const kPush = damp(dt, targetFocusId > 0 ? 9.5 : 7.5);
+      const basePush = lerp(0.60, 2.65, zoomedOutWeight) * lerp(1.0, 1.55, shared.uLockedAmt.value);
+      const pushDirs = targetFocusId > 0 ? terrain.getPushDirections(targetFocusId) : null;
+      let maxPushErr = 0;
+
+      for (let k = 0; k < ids.length; k++) {
+        const cid = ids[k];
+        const p = pushes[cid];
+        let tx = 0;
+        let tz = 0;
+        if (pushDirs && cid !== targetFocusId) {
+          tx = pushDirs[cid * 2] * basePush;
+          tz = pushDirs[cid * 2 + 1] * basePush;
+        }
+        p.x = lerp(p.x, tx, kPush);
+        p.y = lerp(p.y, tz, kPush);
+        const err = Math.abs(p.x - tx) + Math.abs(p.y - tz);
+        if (err < 0.008) {
+          p.x = tx;
+          p.y = tz;
+        } else if (err > maxPushErr) {
+          maxPushErr = err;
+        }
+      }
+      pushSettling = maxPushErr > 0.008;
 
       shared.uSelAmt.value = Math.max(0, selAmt.step(dt));
 
@@ -586,14 +760,15 @@ async function start() {
       hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell;
       if (hoverHalo.visible) {
         const s = hoverCell.scale;
+        const pLift = activePlateLiftCells(hoverCell.countryId);
         hoverHalo.position.set(
           hoverPos.x,
-          hoverCell.top + (shared.uHoverLift.value * 0.12) / s * shared.uHoverAmt.value + 0.04,
+          hoverCell.top + (pLift + shared.uHoverLift.value * 0.22 * shared.uHoverAmt.value) / s + 0.04,
           hoverPos.y,
         );
-        const haloSpread = lerp(2.9, 10.4, zoomedOutWeight) + 0.3 * pulse;
+        const haloSpread = lerp(2.2, 6.2, zoomedOutWeight) + 0.25 * pulse;
         hoverHalo.scale.setScalar(haloSpread / s);
-        hoverHalo.material.opacity = lerp(0.42, 0.56, zoomedOutWeight) * pulse * Math.min(1, shared.uHoverAmt.value);
+        hoverHalo.material.opacity = lerp(0.24, 0.34, zoomedOutWeight) * pulse * Math.min(1, shared.uHoverAmt.value);
         const subHex = altitudeTintHex(biomes[hoverCell.cover].color, hoverCell.elevation);
         hoverHalo.material.color.copy(tmpColor.set(subHex));
       }
@@ -601,19 +776,40 @@ async function start() {
       selectHalo.visible = shared.uSelAmt.value > 0.01 && !!selected;
       if (selectHalo.visible) {
         const s = selected.scale;
-        selectHalo.position.set(selected.cx, selected.top + (shared.uSelLift.value * 0.22) / s * shared.uSelAmt.value + 0.05, selected.cz);
-        selectHalo.scale.setScalar((lerp(3.0, 5.2, zoomedOutWeight) + 0.28 * Math.sin(time * 2.6)) / s);
-        selectHalo.material.opacity = 0.80 * Math.min(1, shared.uSelAmt.value);
-        selectHalo.material.color.set('#b79be8');
+        const sp = selected.countryId ? pushes[selected.countryId] : null;
+        const sx = selected.cx + (sp ? sp.x : 0);
+        const sz = selected.cz + (sp ? sp.y : 0);
+        shared.uSel.value.set(sx, sz);
+        const pLift = activePlateLiftCells(selected.countryId);
+        selectHalo.position.set(
+          sx,
+          selected.top + (pLift + shared.uSelLift.value * 0.28 * shared.uSelAmt.value) / s + 0.05,
+          sz,
+        );
+        selectHalo.scale.setScalar((lerp(2.4, 4.4, zoomedOutWeight) + 0.22 * Math.sin(time * 2.6)) / s);
+        selectHalo.material.opacity = 0.72 * Math.min(1, shared.uSelAmt.value);
+        selectHalo.material.color.set('#ffd479');
       }
 
       updateScale();
       updateTooltip(dt, zoomingFast);
-    }
 
-    const animating = time < awakeUntil || !!resetFlight || !hoverAmt.settled || !selAmt.settled
-      || hoverHalo.visible || selectHalo.visible || time - shared.uRipple.value.z < 3;
-    if (animating) renderer.render(scene, camera);
+      const settlingModes =
+        pushSettling ||
+        Math.abs(shared.uBorderSeam.value - seamTarget) > 0.004 ||
+        Math.abs(shared.uFocusAmt.value - focusTarget) > 0.005 ||
+        Math.abs(shared.uLockedAmt.value - lockedTarget) > 0.005;
+
+      const glowingActive = shared.uFocusAmt.value > 0.005;
+
+      const animating = time < awakeUntil || !!resetFlight || !hoverAmt.settled || !selAmt.settled
+        || settlingModes || glowingActive || hoverHalo.visible || selectHalo.visible
+        || time - shared.uRipple.value.z < 3
+        || time - terrain.appear.time < 1.2;
+      if (animating) renderer.render(scene, camera);
+    } else if (time < awakeUntil) {
+      renderer.render(scene, camera);
+    }
 
     scheduleNext();
   }
@@ -629,7 +825,7 @@ async function start() {
 
   status.classList.add('done');
   setTimeout(() => (status.hidden = true), 550);
-  wake(2.2);
+  wake(3.2);
 }
 
 start().catch(error => {

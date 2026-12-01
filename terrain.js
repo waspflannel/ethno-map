@@ -102,18 +102,18 @@ function computeHypsometricSrgb(hex, elevation) {
   const hueShift = (-0.011 * (1 - b1) + 0.010 * b2 + 0.008 * b3) * dir * chromaMask;
   h = h + hueShift;
 
-  // Tight monochromatic tonal ramp across Plains -> Basins -> Plateaus -> Highlands
-  const l0 = l * 0.78;
-  const l1 = l * 0.93;
-  const l2 = Math.max(l, THREE.MathUtils.lerp(l, 0.72, 0.19));
-  const l3 = Math.max(l, THREE.MathUtils.lerp(l, 0.77, 0.33));
+  // Gentle monochromatic tonal ramp across Plains -> Basins -> Plateaus -> Highlands
+  const l0 = l * 0.84;
+  const l1 = l * 0.94;
+  const l2 = Math.max(l, THREE.MathUtils.lerp(l, 0.72, 0.16));
+  const l3 = Math.max(l, THREE.MathUtils.lerp(l, 0.76, 0.28));
   let targetL = l0;
   targetL = THREE.MathUtils.lerp(targetL, l1, b1);
   targetL = THREE.MathUtils.lerp(targetL, l2, b2);
   targetL = THREE.MathUtils.lerp(targetL, l3, b3);
 
-  let targetS = s * THREE.MathUtils.lerp(1.03, 1.04, b1);
-  targetS = THREE.MathUtils.lerp(targetS, s * 1.01, b2);
+  let targetS = s * THREE.MathUtils.lerp(1.02, 1.03, b1);
+  targetS = THREE.MathUtils.lerp(targetS, s * 1.0, b2);
   targetS = THREE.MathUtils.lerp(targetS, s * 0.96, b3);
   targetS = THREE.MathUtils.clamp(targetS, 0, 1);
 
@@ -151,19 +151,47 @@ for (let c = 0; c < biomes.length; c++) {
   }
 }
 
+// Harmonious 8-color dusk-cartographic palette used for subtle country identity dots in the tooltip & selection chip
+export const COUNTRY_PALETTE = [
+  '#ea8642', // warm terracotta-amber
+  '#3ec496', // jade emerald
+  '#e06388', // coral-rose
+  '#9e7ef2', // twilight amethyst
+  '#45b4d1', // cerulean teal
+  '#deb549', // ochre gold
+  '#cc64c7', // orchid plum
+  '#8ec252', // spring moss
+];
+
+// Subtle graph-colored tonal variations for highland/alpine zones so adjacent mountain nations stay distinct
+// while remaining completely cohesive with the dusk purple-rose-slate palette.
+const ALPINE_COUNTRY_TINT = [
+  [1.16, 0.97, 0.85], // warm rose-sandstone plum
+  [0.84, 1.04, 1.18], // cool twilight indigo-slate
+  [1.14, 1.08, 1.16], // bright frosted lilac
+  [0.86, 0.82, 0.96], // deep dusk amethyst
+  [1.08, 0.88, 1.10], // orchid-mauve
+  [0.90, 1.10, 0.98], // misty alpine sage-slate
+  [1.18, 0.93, 0.98], // sunset alpenglow rose
+  [0.82, 0.95, 1.10], // crisp shadow cobalt-plum
+];
+
+const alpineWeightLut = new Float32Array(256);
+for (let e = 0; e < 256; e++) {
+  alpineWeightLut[e] = smoothstepJs(26, 88, e);
+}
+
 const drawable = biomes.map(Boolean);
 
 const TOP = 0.82;
-function columnTop(elevation, scale) {
-  const bandStep =
-    (elevation >= 5 ? 0.48 : 0) +
-    (elevation >= 14 ? 0.68 : 0) +
-    (elevation >= 31 ? 1.05 : 0) +
-    (elevation >= 81 ? 1.45 : 0) +
-    (elevation >= 150 ? 1.85 : 0);
-  const fineSteps = Math.round(Math.sqrt(elevation) * 1.35) * 0.22;
-  const relief = 12.5 * (elevation / 255) ** 1.18 / Math.pow(scale, 1.35);
-  return TOP + bandStep + fineSteps + relief;
+export const MAX_COUNTRIES = 64;
+
+export function columnTop(elevation, scale) {
+  const t = elevation / 255;
+  // Balanced sculptural relief: bold highlands and peaks without noisy skyscraper walls
+  const smoothRelief = 7.8 * Math.pow(t, 1.12) / Math.pow(scale, 0.42);
+  const terraced = Math.round(smoothRelief * 3.5) / 3.5;
+  return TOP + smoothRelief * 0.65 + terraced * 0.35;
 }
 
 // Precompute column extra heights per level and elevation.
@@ -176,32 +204,60 @@ const extraLut = Array.from({ length: MAX_LEVEL + 1 }, (_, level) => {
 
 export const shared = {
   uTime: { value: 0 },
-  uViewport: { value: new THREE.Vector2(1, 1) },
   uHover: { value: new THREE.Vector2(1e5, 1e5) },
   uHoverAmt: { value: 0 },
   uHoverCore: { value: 1.65 },
   uHoverSpread: { value: 5.8 },
-  uHoverScale: { value: 0.85 },
-  uHoverLift: { value: 7.2 },
+  uHoverScale: { value: 0.55 },
+  uHoverLift: { value: 2.2 },
   uSel: { value: new THREE.Vector2(1e5, 1e5) },
   uSelAmt: { value: 0 },
-  uSelLift: { value: 1.4 },
+  uSelLift: { value: 1.0 },
   uRipple: { value: new THREE.Vector4(0, 0, -100, 0) },
+  uBorderSeam: { value: 1 },
+  uFocusCountry: { value: 0 },
+  uFocusAmt: { value: 0 },
+  uLockedAmt: { value: 0 },
+  uFocusCenter: { value: new THREE.Vector2(0, 0) },
+  uPlateLift: { value: 1.6 },
+  uCountryPush: { value: Array.from({ length: MAX_COUNTRIES }, () => new THREE.Vector2(0, 0)) },
 };
 
-// Ultra-lean vertex shader: zero HSL/pow math; reads pre-baked linear RGB directly from aColor!
+// Ultra-lean vertex shader: pre-baked linear RGB + tectonic seams + rigid country repulsion push + isolated plate lift.
 const VERT_HEAD = /* glsl */`
 attribute vec3 aInst;   // world x, world z, column extra height (cells)
 attribute vec3 aColor;  // precomputed linear RGB (hypsometric color + subtle hillshade)
+attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: perimeterMask(W,E,N,S), w: borderFlag
 uniform float uTime, uCell, uHoverAmt, uSelAmt, uSelLift, uAppear, uAppearR;
 uniform float uHoverCore, uHoverSpread, uHoverScale, uHoverLift;
 uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
-uniform vec2 uHover, uSel, uAppearC, uTransCenter;
+uniform float uBorderSeam, uHalfSize, uDetail;
+uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
+uniform vec2 uHover, uSel, uAppearC, uTransCenter, uFocusCenter;
+uniform vec2 uCountryPush[${MAX_COUNTRIES}];
 uniform vec4 uRipple;
 varying vec3 vTint;
+varying float vCountryId;
 varying float vGlow;
 varying float vAO;
 varying float vTopFace;
+varying float vHeightFrac;
+varying float vDistFromTop;
+varying float vElevNorm;
+varying float vSouthPerim;
+varying vec2 vLocalXZ;
+varying vec2 vWorldXZ;
+varying vec3 vLocalNormal;
+varying vec4 vLandEdges;
+
+vec4 unpackMask4(float m) {
+  float f = floor(m + 0.5);
+  float w = mod(f, 2.0);
+  float e = mod(floor(f * 0.5), 2.0);
+  float n = mod(floor(f * 0.25), 2.0);
+  float s = mod(floor(f * 0.125), 2.0);
+  return vec4(w, e, n, s);
+}
 `;
 
 const VERT_BODY = /* glsl */`
@@ -210,17 +266,60 @@ float extra = aInst.z;
 float upper = step(0.41, position.y);
 transformed.y += extra * upper;
 
+vLocalXZ = position.xz / uHalfSize;
+vLocalNormal = normal;
 vTopFace = smoothstep(0.45, 0.82, normal.y);
-float heightFrac = smoothstep(0.0, 0.82 + extra, transformed.y);
-float elevLift = smoothstep(0.0, 14.0, extra) * 0.10;
-vAO = mix(0.48, 0.94, heightFrac) * mix(0.70, 1.08 + elevLift, vTopFace);
+vHeightFrac = smoothstep(0.0, 0.82 + extra, transformed.y);
+vDistFromTop = max(0.0, (0.82 + extra) - transformed.y);
+vElevNorm = clamp(extra / mix(5.2, 3.2, uDetail), 0.0, 1.0);
+float elevLift = smoothstep(0.0, 7.5, extra) * 0.10;
+vAO = mix(0.56, 0.96, vHeightFrac) * mix(0.73, 1.07 + elevLift, vTopFace);
 vTint = aColor;
+vCountryId = aBorder.x;
 
-// Amplified Hover: magnetic hero pop + sweeping neighborhood dome
+vec4 landEdges = unpackMask4(aBorder.y);
+vLandEdges = landEdges;
+vSouthPerim = aBorder.z;
+
+// Tectonic seam padding: asymmetrically retract only the faces touching a foreign country
+if (uBorderSeam > 0.001 && aBorder.w > 0.5) {
+  float singleTrim = mix(0.32, 0.275, uDetail) * uBorderSeam;
+  float dualTrim = mix(0.22, 0.19, uDetail) * uBorderSeam;
+  float bothX = landEdges.x * landEdges.y;
+  float bothZ = landEdges.z * landEdges.w;
+  float tX = mix(singleTrim, dualTrim, bothX);
+  float tZ = mix(singleTrim, dualTrim, bothZ);
+  float trimW = landEdges.x * tX;
+  float trimE = landEdges.y * tX;
+  float trimN = landEdges.z * tZ;
+  float trimS = landEdges.w * tZ;
+  float span = 2.0 * uHalfSize;
+  float scaleX = max(0.42, 1.0 - (trimW + trimE) / span);
+  float scaleZ = max(0.42, 1.0 - (trimN + trimS) / span);
+  float shiftX = 0.5 * (trimW - trimE);
+  float shiftZ = 0.5 * (trimN - trimS);
+  transformed.x = transformed.x * scaleX + shiftX;
+  transformed.z = transformed.z * scaleZ + shiftZ;
+}
+
+// Rigid per-country repulsion push + isolated country plate lift
+int cidIdx = int(clamp(floor(vCountryId + 0.5), 0.0, ${MAX_COUNTRIES - 1}.0));
+vec2 pushOffset = uCountryPush[cidIdx];
+vec2 displacedXZ = aInst.xy + pushOffset;
+vWorldXZ = displacedXZ;
+
+float isFocusC = uFocusCountry > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uFocusCountry))) : 0.0;
+float focusWeight = isFocusC * uFocusAmt;
+float otherWeight = (1.0 - isFocusC) * uFocusAmt;
+float plateLift = focusWeight * uPlateLift * mix(1.0, 1.28, uLockedAmt);
+// Slightly settle pushed-away neighboring relief so the isolated country stands proud
+float otherCompress = mix(1.0, mix(0.76, 0.66, uLockedAmt), otherWeight);
+
+// Localized cursor micro-lift (restrained on focused nation so relief stays clean)
 float hero = 0.0;
 float collar = 0.0;
 if (uHoverAmt > 0.001) {
-  vec2 dc = (aInst.xy - uHover) / uCell;
+  vec2 dc = (displacedXZ - uHover) / uCell;
   float d2 = dot(dc, dc);
   hero = exp(-d2 / max(uHoverCore * uHoverCore, 0.05));
   float dome = exp(-d2 / max(uHoverSpread * uHoverSpread, 0.25));
@@ -229,19 +328,19 @@ if (uHoverAmt > 0.001) {
 
 float sc = 0.0;
 if (uSelAmt > 0.001) {
-  vec2 ds = (aInst.xy - uSel) / uCell;
+  vec2 ds = (displacedXZ - uSel) / uCell;
   sc = exp(-dot(ds, ds) * 2.4) * uSelAmt;
 }
-float lift = uHoverAmt * (hero * uHoverLift + collar * uHoverLift * 0.42) + sc * uSelLift;
+float lift = uHoverAmt * (hero * uHoverLift + collar * uHoverLift * 0.36) + sc * uSelLift;
 
 // Click ripple (skip math once expired)
 float wave = 0.0;
 float rt = uTime - uRipple.z;
 if (rt >= 0.0 && rt < 3.0) {
-  float rd = length(aInst.xy - uRipple.xy) / uCell;
+  float rd = length(displacedXZ - uRipple.xy) / uCell;
   float waveOffset = rd - rt * 26.0;
   wave = exp(-waveOffset * waveOffset / 10.0) * exp(-rt * 1.9) * uRipple.w;
-  lift += wave * 0.85;
+  lift += wave * 0.65;
 }
 
 // Initial map reveal (skip math once settled)
@@ -258,7 +357,7 @@ float transScaleXZ = 1.0;
 float transScaleY = 1.0;
 float transShimmer = 0.0;
 if (uTransMode != 0.0) {
-  float normDist = clamp(length(aInst.xy - uTransCenter) / max(uTransRadius, 0.001), 0.0, 1.0);
+  float normDist = clamp(length(displacedXZ - uTransCenter) / max(uTransRadius, 0.001), 0.0, 1.0);
   float tDelay = uTransDir > 0.0 ? normDist * 0.34 : (1.0 - normDist) * 0.30;
   float p = clamp((uTransTime - tDelay) / 0.60, 0.0, 1.0);
   if (uTransMode < 0.0) {
@@ -277,39 +376,134 @@ if (uTransMode != 0.0) {
   }
 }
 
-float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.28) * uHoverAmt;
-transformed.xz *= (1.0 + hoverExpand + 0.10 * sc) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ;
-transformed.y = transformed.y * grow * transScaleY + lift * (0.22 + 0.78 * upper) * transScaleY;
+float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.24) * uHoverAmt;
+transformed.xz *= (1.0 + hoverExpand + 0.07 * sc) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ;
+transformed.y = transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY;
 transformed *= uCell;
-transformed.xz += aInst.xy;
+transformed.xz += displacedXZ;
 
-vGlow = (hero * 1.05 + collar * 0.30) * uHoverAmt + sc * 0.85 + wave * 0.72 + transShimmer;
+vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + sc * 0.75 + wave * 0.65 + transShimmer;
 `;
 
 const FRAG_HEAD = /* glsl */`
+uniform float uTime, uBorderSeam, uDetail;
+uniform float uFocusCountry, uFocusAmt, uLockedAmt;
+uniform vec2 uFocusCenter;
 varying vec3 vTint;
+varying float vCountryId;
 varying float vGlow;
 varying float vAO;
 varying float vTopFace;
+varying float vHeightFrac;
+varying float vDistFromTop;
+varying float vElevNorm;
+varying float vSouthPerim;
+varying vec2 vLocalXZ;
+varying vec2 vWorldXZ;
+varying vec3 vLocalNormal;
+varying vec4 vLandEdges;
 `;
 
 const FRAG_COLOR = /* glsl */`
 #include <color_fragment>
 vec3 tint = vTint * vAO;
+
+float isFocusC = uFocusCountry > 0.5 ? (1.0 - step(0.4, abs(vCountryId - uFocusCountry))) : 0.0;
+float focusWeight = isFocusC * uFocusAmt;
+float otherWeight = (1.0 - isFocusC) * uFocusAmt;
+
+// Strongly isolate the focused country: gently boost its richness while dimming and cooling pushed-away neighbors
+if (uFocusAmt > 0.002) {
+  float lumOther = dot(tint, vec3(0.299, 0.587, 0.114));
+  vec3 dimmedOther = mix(tint, vec3(lumOther) * vec3(0.76, 0.64, 0.88), 0.42) * mix(0.48, 0.36, uLockedAmt);
+  tint = mix(tint, dimmedOther, otherWeight);
+  tint *= mix(1.0, mix(1.10, 1.14, uLockedAmt), focusWeight);
+}
+
+// Camera-facing South front-face animated moving glow along the outer silhouette of the isolated country
+float perimRim = 0.0;
+float flowWave = 0.0;
+float surfaceSheen = 0.0;
+if (focusWeight > 0.002) {
+  float frontFace = smoothstep(0.45, 0.85, vLocalNormal.z);
+  float bandHeight = mix(2.2, 1.35, uDetail);
+  float crestBand = smoothstep(bandHeight, 0.0, vDistFromTop) * smoothstep(0.0, 0.16, vHeightFrac);
+  perimRim = vSouthPerim * frontFace * crestBand;
+
+  vec2 rel = vWorldXZ - uFocusCenter;
+  float ang = atan(rel.y, rel.x);
+  // Flowing travelling energy wave sweeping across the camera-facing front rim
+  float w1 = 0.5 + 0.5 * sin(rel.x * 0.24 - uTime * 3.2 + rel.y * 0.09);
+  float w2 = 0.5 + 0.5 * sin(ang * 3.0 - uTime * 2.4);
+  flowWave = pow(w1, 1.5) * 0.65 + pow(w2, 1.4) * 0.35;
+  float sweep = 0.5 + 0.5 * sin((rel.x * 0.15 + rel.y * 0.10) - uTime * 2.2);
+  surfaceSheen = pow(sweep, 3.2) * vTopFace * 0.10;
+}
+
+// Elevation-adaptive top-face obsidian ink seam + chamfer shadow along international frontiers
+if (uBorderSeam > 0.002) {
+  float highMask = smoothstep(0.08, 0.45, vElevNorm);
+  float topMask = smoothstep(0.35, 0.82, vTopFace);
+  float inkW = mix(mix(0.24, 0.46, highMask), mix(0.16, 0.30, highMask), uDetail);
+
+  float dW = vLandEdges.x > 0.5 ? (vLocalXZ.x + 1.0) : 2.0;
+  float dE = vLandEdges.y > 0.5 ? (1.0 - vLocalXZ.x) : 2.0;
+  float dN = vLandEdges.z > 0.5 ? (vLocalXZ.y + 1.0) : 2.0;
+  float dS = vLandEdges.w > 0.5 ? (1.0 - vLocalXZ.y) : 2.0;
+  float edgeDist = min(min(dW, dE), min(dN, dS));
+
+  float landTop = (1.0 - smoothstep(inkW * 0.40, inkW, edgeDist)) * topMask;
+  float innerRim = smoothstep(inkW * 0.72, inkW * 1.10, edgeDist) * (1.0 - smoothstep(inkW * 1.10, inkW * 1.68, edgeDist)) * topMask;
+
+  float landWall = max(
+    max(vLandEdges.x * smoothstep(0.45, 0.90, -vLocalNormal.x),
+        vLandEdges.y * smoothstep(0.45, 0.90,  vLocalNormal.x)),
+    max(vLandEdges.z * smoothstep(0.45, 0.90, -vLocalNormal.z),
+        vLandEdges.w * smoothstep(0.45, 0.90,  vLocalNormal.z))
+  );
+  float seamMask = (1.0 - min(1.0, focusWeight * perimRim * 1.4)) * uBorderSeam;
+  vec3 obsidianInk = vec3(0.012, 0.005, 0.022);
+  float inkStrength = mix(0.26, 0.92, highMask) * landTop * seamMask;
+  tint = mix(tint, obsidianInk, inkStrength);
+  tint *= 1.0 - landWall * mix(0.26, 0.42, highMask) * seamMask;
+  tint += vec3(0.055, 0.042, 0.068) * innerRim * highMask * seamMask * (1.0 - otherWeight);
+}
+
 if (vGlow > 0.002) {
   float lum = dot(tint, vec3(0.299, 0.587, 0.114));
   float hov = min(vGlow, 1.0);
-  vec3 richTint = mix(vec3(lum), tint, 1.0 + 0.24 * hov);
-  tint = mix(tint, richTint * 1.07, hov);
+  vec3 richTint = mix(vec3(lum), tint, 1.0 + 0.22 * hov);
+  tint = mix(tint, richTint * 1.06, hov);
 }
+
+if (focusWeight > 0.002 && perimRim > 0.002) {
+  vec3 baseRim = mix(vec3(0.96, 0.56, 0.18), vec3(0.98, 0.48, 0.12), uLockedAmt);
+  vec3 hotRim  = vec3(1.0, 0.84, 0.50);
+  vec3 rimCol = mix(baseRim, hotRim, flowWave * 0.72);
+  float rimBlend = clamp(focusWeight * perimRim * (0.58 + 0.30 * flowWave), 0.0, 0.88);
+  tint = mix(tint, rimCol, rimBlend);
+}
+
 diffuseColor.rgb = tint;
 `;
 
 const FRAG_EMISSIVE = /* glsl */`
 #include <emissivemap_fragment>
 if (vGlow > 0.002) {
-  vec3 glowCol = vTint * mix(0.11, 0.21, vTopFace);
-  totalEmissiveRadiance += glowCol * min(vGlow, 1.15);
+  vec3 glowCol = vTint * mix(0.09, 0.18, vTopFace);
+  totalEmissiveRadiance += glowCol * min(vGlow, 1.10);
+}
+if (focusWeight > 0.002) {
+  // Subtle travelling interior luminance + smooth camera-facing front rim glow
+  vec3 auraTint = mix(vec3(1.0, 0.72, 0.38), vec3(1.0, 0.60, 0.20), uLockedAmt);
+  totalEmissiveRadiance += mix(vTint, auraTint, 0.45) * surfaceSheen * focusWeight;
+  if (perimRim > 0.002) {
+    vec3 baseEm = mix(vec3(0.96, 0.54, 0.18), vec3(0.98, 0.46, 0.12), uLockedAmt);
+    vec3 peakEm = vec3(1.0, 0.84, 0.50);
+    vec3 emCol = mix(baseEm, peakEm, flowWave * 0.75);
+    float emPower = mix(0.62, 0.82, uLockedAmt) * (0.55 + 0.65 * flowWave);
+    totalEmissiveRadiance += emCol * perimRim * focusWeight * emPower;
+  }
 }
 `;
 
@@ -321,6 +515,8 @@ function makeMaterial(detail, cell) {
   });
   const local = {
     uCell: { value: cell },
+    uHalfSize: { value: detail ? 0.415 : 0.43 },
+    uDetail: { value: detail ? 1.0 : 0.0 },
     uAppear: { value: -100 },
     uAppearC: { value: new THREE.Vector2() },
     uAppearR: { value: 1 },
@@ -338,7 +534,7 @@ function makeMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v5' : 'voxel-phong-simple-v5');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v11' : 'voxel-phong-simple-v11');
   material.userData.local = local;
   return material;
 }
@@ -375,8 +571,185 @@ async function loadLevel(level) {
   return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
+async function loadCountries() {
+  const response = await fetch(`${import.meta.env.BASE_URL}asia/countries.json`);
+  if (!response.ok) throw new Error('Missing Asia countries metadata');
+  return response.json();
+}
+
 export async function createTerrain(scene) {
-  const levels = await Promise.all(Array.from({ length: MAX_LEVEL + 1 }, (_, level) => loadLevel(level)));
+  const [countriesData, ...levels] = await Promise.all([
+    loadCountries(),
+    ...Array.from({ length: MAX_LEVEL + 1 }, (_, level) => loadLevel(level)),
+  ]);
+
+  const countriesById = [];
+  const countryIds = [];
+  const countryColorIdx = new Uint8Array(256);
+  for (const c of countriesData.countries) {
+    countriesById[c.id] = {
+      ...c,
+      cx: 0,
+      cz: 0,
+      minX: Infinity,
+      maxX: -Infinity,
+      minZ: Infinity,
+      maxZ: -Infinity,
+      cellCount: 0,
+    };
+    countryColorIdx[c.id] = c.color & 7;
+    countryIds.push(c.id);
+  }
+
+  // Compute each country's world-space centroid, bounding box, and shared-border outward normals from level 0
+  const borderNormals = new Map();
+  const borderEdges = [];
+  {
+    const r0 = levels[0];
+    const { data, width: W, height: H } = r0;
+    const halfW = width * 0.5;
+    const halfR = rows * 0.5;
+    const stride = W << 2;
+    const addNormal = (a, b, dx, dz) => {
+      const key = (a << 8) | b;
+      let v = borderNormals.get(key);
+      if (!v) {
+        v = [0, 0];
+        borderNormals.set(key, v);
+      }
+      v[0] += dx;
+      v[1] += dz;
+    };
+    for (let y = 0; y < H; y++) {
+      const wz = y + 0.5 - halfR;
+      const rowOffset = y * W;
+      for (let x = 0; x < W; x++) {
+        const i = (rowOffset + x) << 2;
+        if (!drawable[data[i]]) continue;
+        const cid = data[i + 2];
+        const entry = countriesById[cid];
+        if (!entry) continue;
+        const wx = x + 0.5 - halfW;
+        entry.cx += wx;
+        entry.cz += wz;
+        entry.cellCount++;
+        if (wx < entry.minX) entry.minX = wx;
+        if (wx > entry.maxX) entry.maxX = wx;
+        if (wz < entry.minZ) entry.minZ = wz;
+        if (wz > entry.maxZ) entry.maxZ = wz;
+
+        // Accumulate shared frontier outward normals (from cid toward neighbor nCid)
+        if (x + 1 < W && drawable[data[i + 4]]) {
+          const eCid = data[i + 6];
+          if (eCid > 0 && eCid !== cid) {
+            addNormal(cid, eCid, 1, 0);
+            addNormal(eCid, cid, -1, 0);
+          }
+        }
+        if (y + 1 < H && drawable[data[i + stride]]) {
+          const sCid = data[i + stride + 2];
+          if (sCid > 0 && sCid !== cid) {
+            addNormal(cid, sCid, 0, 1);
+            addNormal(sCid, cid, 0, -1);
+          }
+        }
+      }
+    }
+    for (const cid of countryIds) {
+      const entry = countriesById[cid];
+      if (entry.cellCount > 0) {
+        entry.cx /= entry.cellCount;
+        entry.cz /= entry.cellCount;
+      } else {
+        entry.minX = entry.maxX = entry.minZ = entry.maxZ = 0;
+      }
+    }
+    for (const [key, v] of borderNormals) {
+      const u = key >> 8;
+      const w = key & 255;
+      if (u >= w) continue;
+      const len = Math.hypot(v[0], v[1]);
+      if (len >= 0.5) {
+        borderEdges.push({ u, v: w, nx: v[0] / len, nz: v[1] / len });
+      }
+    }
+  }
+
+  // Cached collision-free tectonic separation vectors (unit-base push per country) for any focused country
+  const pushCache = new Map();
+  function getPushDirections(focusId) {
+    let cached = pushCache.get(focusId);
+    if (cached) return cached;
+    cached = new Float32Array(MAX_COUNTRIES * 2);
+    const active = countriesById[focusId];
+    if (!active || active.cellCount === 0) {
+      pushCache.set(focusId, cached);
+      return cached;
+    }
+    const distF = new Float32Array(MAX_COUNTRIES);
+    for (let k = 0; k < countryIds.length; k++) {
+      const cid = countryIds[k];
+      if (cid === focusId) continue;
+      const c = countriesById[cid];
+      if (!c || c.cellCount === 0) continue;
+      const dx = c.cx - active.cx;
+      const dz = c.cz - active.cz;
+      const d = Math.hypot(dx, dz);
+      distF[cid] = d;
+      let ux = d > 0.25 ? dx / d : Math.cos(cid * 2.39996);
+      let uz = d > 0.25 ? dz / d : Math.sin(cid * 2.39996);
+      const bv = borderNormals.get((focusId << 8) | cid);
+      if (bv) {
+        const bl = Math.hypot(bv[0], bv[1]);
+        if (bl >= 1.5) {
+          ux = bv[0] / bl;
+          uz = bv[1] / bl;
+        }
+      }
+      // Monotonically non-decreasing radial scale so inner nations never overtake outer nations
+      const mag = 0.92 + 0.16 * (1 - Math.exp(-d / 45));
+      cached[cid * 2] = ux * mag;
+      cached[cid * 2 + 1] = uz * mag;
+    }
+
+    // Iterative border-normal relaxation so adjacent countries cascade cleanly apart without colliding
+    for (let iter = 0; iter < 14; iter++) {
+      for (let e = 0; e < borderEdges.length; e++) {
+        const edge = borderEdges[e];
+        const u = edge.u;
+        const v = edge.v;
+        const nx = edge.nx;
+        const nz = edge.nz;
+        const sep = (cached[v * 2] - cached[u * 2]) * nx + (cached[v * 2 + 1] - cached[u * 2 + 1]) * nz;
+        if (u === focusId) {
+          const need = 1.0 - sep;
+          if (need > 0) {
+            cached[v * 2] += nx * need;
+            cached[v * 2 + 1] += nz * need;
+          }
+        } else if (v === focusId) {
+          const need = 1.0 - sep;
+          if (need > 0) {
+            cached[u * 2] -= nx * need;
+            cached[u * 2 + 1] -= nz * need;
+          }
+        } else {
+          const need = 0.08 - sep;
+          if (need > 0) {
+            const wv = distF[v] >= distF[u] ? 0.85 : 0.15;
+            const wu = 1.0 - wv;
+            cached[v * 2] += nx * need * wv;
+            cached[v * 2 + 1] += nz * need * wv;
+            cached[u * 2] -= nx * need * wu;
+            cached[u * 2 + 1] -= nz * need * wu;
+          }
+        }
+      }
+    }
+    pushCache.set(focusId, cached);
+    return cached;
+  }
+
   const templates = {
     false: cull(new THREE.BoxGeometry(0.86, TOP, 0.86).translate(0, TOP / 2, 0), 0.001),
     true: detailGeometry(),
@@ -398,6 +771,9 @@ export async function createTerrain(scene) {
     const colAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
     colAttr.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aColor', colAttr);
+    const borderAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    borderAttr.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('aBorder', borderAttr);
     geometry.instanceCount = 0;
     layer.mesh.geometry?.dispose();
     layer.mesh.geometry = geometry;
@@ -433,31 +809,69 @@ export async function createTerrain(scene) {
     const [left, right, top, bottom] = rect;
     const needed = (right - left) * (bottom - top);
     if (needed > layer.capacity) allocate(layer, Math.ceil(needed * 1.2));
-    const { aInst: instAttr, aColor: colAttr } = layer.mesh.geometry.attributes;
+    const { aInst: instAttr, aColor: colAttr, aBorder: borderAttr } = layer.mesh.geometry.attributes;
     const out = instAttr.array;
     const colOut = colAttr.array;
+    const bOut = borderAttr.array;
     const s = layer.scale;
     const invS = 1 / s;
     const halfW = width * 0.5;
     const halfR = rows * 0.5;
     const extras = extraLut[layer.level];
-    const reliefScale = layer.detail ? 0.24 : 0.34;
+    const reliefScale = layer.detail ? 0.20 : 0.25;
+    const stride = W << 2;
     let n = 0;
     for (let y = top; y < bottom; y++) {
       const rowOffset = y * W;
       const wz = (y + 0.5) * invS - halfR;
+      const hasNorth = y > 0;
       const hasSouth = y + 1 < H;
       for (let x = left; x < right; x++) {
         const i = (rowOffset + x) << 2;
         const cover = data[i];
         if (!drawable[cover]) continue;
         const elevation = data[i + 1];
-        const west = x > 0 && drawable[data[i - 4]] ? data[i - 3] : elevation;
-        const south = hasSouth && drawable[data[i + (W << 2)]] ? data[i + (W << 2) + 1] : elevation;
-        let relief = (2 * elevation - west - south) * (1 / 72);
-        if (relief < -0.55) relief = -0.55;
-        else if (relief > 0.52) relief = 0.52;
+        const countryId = data[i + 2];
+        const westDraw = x > 0 && drawable[data[i - 4]];
+        const eastDraw = x + 1 < W && drawable[data[i + 4]];
+        const northDraw = hasNorth && drawable[data[i - stride]];
+        const southDraw = hasSouth && drawable[data[i + stride]];
+
+        const westElev = westDraw ? data[i - 3] : elevation;
+        const southElev = southDraw ? data[i + stride + 1] : elevation;
+        let relief = (2 * elevation - westElev - southElev) * (1 / 82);
+        if (relief < -0.44) relief = -0.44;
+        else if (relief > 0.44) relief = 0.44;
         const shade = 1 + relief * reliefScale;
+
+        let landMask = 0;
+        let southPerim = 0;
+        if (countryId > 0) {
+          const wCid = westDraw ? data[i - 2] : 0;
+          const eCid = eastDraw ? data[i + 6] : 0;
+          const nCid = northDraw ? data[i - stride + 2] : 0;
+          const sCid = southDraw ? data[i + stride + 2] : 0;
+
+          if (westDraw && wCid > 0 && wCid !== countryId) landMask |= 1;
+          if (eastDraw && eCid > 0 && eCid !== countryId) landMask |= 2;
+          if (northDraw && nCid > 0 && nCid !== countryId) landMask |= 4;
+          if (southDraw && sCid > 0 && sCid !== countryId) landMask |= 8;
+
+          if (!southDraw || sCid !== countryId) {
+            if (southDraw && sCid > 0 && sCid !== countryId) {
+              southPerim = 1;
+            } else if (!hasSouth) {
+              southPerim = 1;
+            } else {
+              // Filter out 1-cell interior ponds/rivers or stray unclassified holes inside the country
+              const hasS2 = y + 2 < H;
+              const s2Same = hasS2 && drawable[data[i + (stride << 1)]] && data[i + (stride << 1) + 2] === countryId;
+              const swSame = x > 0 && drawable[data[i + stride - 4]] && data[i + stride - 2] === countryId;
+              const seSame = x + 1 < W && drawable[data[i + stride + 4]] && data[i + stride + 6] === countryId;
+              if (!s2Same && !(swSame && seSame)) southPerim = 1;
+            }
+          }
+        }
 
         const o = n * 3;
         out[o] = (x + 0.5) * invS - halfW;
@@ -465,20 +879,39 @@ export async function createTerrain(scene) {
         out[o + 2] = extras[elevation];
 
         const lutIdx = ((cover << 8) + elevation) * 3;
-        colOut[o] = colorLutLin[lutIdx] * shade;
-        colOut[o + 1] = colorLutLin[lutIdx + 1] * shade;
-        colOut[o + 2] = colorLutLin[lutIdx + 2] * shade;
+        let cr = colorLutLin[lutIdx] * shade;
+        let cg = colorLutLin[lutIdx + 1] * shade;
+        let cb = colorLutLin[lutIdx + 2] * shade;
+        if (countryId > 0 && elevation > 26) {
+          const aw = alpineWeightLut[elevation];
+          const at = ALPINE_COUNTRY_TINT[countryColorIdx[countryId]];
+          cr *= 1 + (at[0] - 1) * aw;
+          cg *= 1 + (at[1] - 1) * aw;
+          cb *= 1 + (at[2] - 1) * aw;
+        }
+        colOut[o] = cr;
+        colOut[o + 1] = cg;
+        colOut[o + 2] = cb;
+
+        const o4 = n * 4;
+        bOut[o4] = countryId;
+        bOut[o4 + 1] = landMask;
+        bOut[o4 + 2] = southPerim;
+        bOut[o4 + 3] = landMask > 0 ? 1 : 0;
         n++;
       }
     }
     instAttr.clearUpdateRanges();
     colAttr.clearUpdateRanges();
+    borderAttr.clearUpdateRanges();
     if (n > 0) {
       instAttr.addUpdateRange(0, n * 3);
       colAttr.addUpdateRange(0, n * 3);
+      borderAttr.addUpdateRange(0, n * 4);
     }
     instAttr.needsUpdate = true;
     colAttr.needsUpdate = true;
+    borderAttr.needsUpdate = true;
     layer.mesh.geometry.instanceCount = n;
     layer.rect = rect;
   }
@@ -666,9 +1099,10 @@ export async function createTerrain(scene) {
     const cover = raster.data[i];
     if (!drawable[cover]) return null;
     const elevation = raster.data[i + 1];
+    const countryId = raster.data[i + 2];
     const lon = bounds.west + (x + 0.5) * (bounds.east - bounds.west) / raster.width;
     return {
-      level, scale, x, y, cover, elevation,
+      level, scale, x, y, cover, elevation, countryId,
       key: level + ':' + x + ':' + y,
       cx: (x + 0.5) / scale - width / 2,
       cz: (y + 0.5) / scale - rows / 2,
@@ -698,7 +1132,15 @@ export async function createTerrain(scene) {
     cellAt,
     surfaceAt,
     prewarm,
+    countriesById,
+    countryIds,
+    getPushDirections,
+    get level() { return current ? current.level : 0; },
     get scale() { return current ? current.scale : 1; },
     get detail() { return current ? current.detail : false; },
+    get appear() {
+      const l = layers[0].material.userData.local;
+      return { time: l.uAppear.value, center: l.uAppearC.value, radius: l.uAppearR.value };
+    },
   };
 }
