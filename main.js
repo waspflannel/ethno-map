@@ -187,6 +187,10 @@ async function start() {
   const hoverHalo = makeHalo();
   const selectHalo = makeHalo();
 
+  // Monotonic app clock (seconds since start) — never falls stale when the loop sleeps while idle.
+  const t0 = performance.now() * 0.001;
+  const nowSec = () => performance.now() * 0.001 - t0;
+
   // ---------- camera ----------
   const elevationFor = zoom => THREE.MathUtils.degToRad(lerp(54, 38, smooth(Math.log2(zoom), 0.7, 5.2)));
   let elevation = elevationFor(1);
@@ -206,6 +210,7 @@ async function start() {
     return raycaster.ray.intersectPlane(groundPlane, out);
   }
 
+  let forceRenderNext = true;
   function resize() {
     const w = innerWidth, h = innerHeight;
     const hs = Math.sin(elevationFor(1));
@@ -216,7 +221,9 @@ async function start() {
     camera.left = -camera.right;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    wake();
+    tip.sizeDirty = true;
+    forceRenderNext = true;
+    wake(0.6);
   }
 
   function clampTarget() {
@@ -230,7 +237,6 @@ async function start() {
   }
 
   // ---------- buttery zoom & dedicated smooth reset flight ----------
-  const clock = new THREE.Clock();
   let zoomGoal = 1;
   let logZoomVel = 0;
   let zoomStiffness = 88;
@@ -273,13 +279,14 @@ async function start() {
     const duration = clamp(0.50 + Math.abs(fromLogZ) * 0.08 + dist * 0.0025, 0.55, 0.92);
 
     resetFlight = {
-      start: clock.elapsedTime,
+      start: nowSec(),
       duration,
       fromLogZ,
       fromTarget: controls.target.clone(),
     };
     zoomGoal = 1;
     logZoomVel = 0;
+    hasZoomAnchor = false;
     zoomFocusWorld.set(0, 0, 0);
     // Clear any hover state immediately so the flight is clean
     hoverCell = null;
@@ -288,23 +295,30 @@ async function start() {
   }
 
   const pointer = new THREE.Vector2();
+  const tmpNdc = new THREE.Vector2();
   let pointerInside = false;
+  let pointerDirty = false;
   const pointerPx = { x: 0, y: 0 };
-  const toNdc = (e, out = new THREE.Vector2()) => out.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  const toNdc = (e, out = tmpNdc) => out.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 
   mapEl.addEventListener('wheel', e => {
     e.preventDefault();
     e.stopPropagation();
     const delta = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-    zoomTo(zoomGoal * Math.exp(-clamp(delta, -300, 300) * 0.0018), toNdc(e), false);
+    zoomTo(zoomGoal * Math.exp(-clamp(delta, -300, 300) * 0.0018), toNdc(e, tmpNdc), false);
   }, { capture: true, passive: false });
 
   $('#plus').onclick = () => zoomTo(zoomGoal * 1.85, null, true);
   $('#minus').onclick = () => zoomTo(zoomGoal / 1.85, null, true);
   $('#reset').onclick = resetView;
 
-  controls.addEventListener('start', () => { cancelResetFlight(); wake(); });
-  controls.addEventListener('change', wake);
+  // IMPORTANT: wrap wake() in an arrow function so the MapControls event object is never passed as `seconds`.
+  controls.addEventListener('start', () => {
+    cancelResetFlight();
+    hasZoomAnchor = false;
+    wake(1.2);
+  });
+  controls.addEventListener('change', () => wake(1.2));
 
   // ---------- picking, border seam toggle & interaction ----------
   let terrain = null;
@@ -335,86 +349,16 @@ async function start() {
     countryChip.hidden = false;
   }
 
-  const rayPoint = new THREE.Vector3();
-  const rayTopPt = new THREE.Vector3();
-  const rayBotPt = new THREE.Vector3();
-  const pickCandidates = [];
-
   function activePlateLiftCells(cid) {
     if (!cid || cid !== shared.uFocusCountry.value) return 0;
     return shared.uFocusAmt.value * shared.uPlateLift.value * lerp(1.0, 1.28, shared.uLockedAmt.value);
   }
 
   function pick(ndc) {
-    const surface = terrain?.surfaceAt(ndc);
-    if (!surface) return null;
+    if (!terrain) return null;
     raycaster.setFromCamera(ndc, camera);
     const { origin, direction } = raycaster.ray;
-    const { scale, maxTop } = surface;
-    const yTop = (maxTop + 3.5) / scale;
-    const sTop = (yTop - origin.y) / direction.y;
-    const sBottom = (0 - origin.y) / direction.y;
-    const horizontal = Math.hypot(direction.x, direction.z) * Math.abs(sBottom - sTop);
-    const steps = Math.min(400, Math.ceil(horizontal * scale * 4) + 2);
-    const pushes = shared.uCountryPush.value;
-
-    // When a country is locked, only pick voxels inside the locked country so clicking away unlocks cleanly.
-    if (selCountryId > 0) {
-      const p = pushes[selCountryId];
-      const liftWorld = activePlateLiftCells(selCountryId) / scale;
-      for (let i = 0; i <= steps; i++) {
-        const s = lerp(sTop, sBottom, i / steps);
-        rayPoint.copy(origin).addScaledVector(direction, s);
-        const cell = terrain.cellAt(rayPoint.x - p.x, rayPoint.z - p.y, surface);
-        if (cell && cell.countryId === selCountryId && rayPoint.y <= cell.top + liftWorld) return cell;
-      }
-      return null;
-    }
-
-    // Pre-filter any visibly pushed countries whose shifted bounding box overlaps this ray
-    pickCandidates.length = 0;
-    const hasPush = shared.uFocusAmt.value > 0.02;
-    if (hasPush) {
-      rayTopPt.copy(origin).addScaledVector(direction, sTop);
-      rayBotPt.copy(origin).addScaledVector(direction, sBottom);
-      const rMinX = Math.min(rayTopPt.x, rayBotPt.x) - 1.0;
-      const rMaxX = Math.max(rayTopPt.x, rayBotPt.x) + 1.0;
-      const rMinZ = Math.min(rayTopPt.z, rayBotPt.z) - 1.0;
-      const rMaxZ = Math.max(rayTopPt.z, rayBotPt.z) + 1.0;
-      const ids = terrain.countryIds;
-      for (let k = 0; k < ids.length; k++) {
-        const cid = ids[k];
-        const p = pushes[cid];
-        if (p.x * p.x + p.y * p.y < 0.04) continue;
-        const c = terrain.countriesById[cid];
-        if (!c || c.cellCount === 0) continue;
-        if (c.maxX + p.x < rMinX || c.minX + p.x > rMaxX || c.maxZ + p.y < rMinZ || c.minZ + p.y > rMaxZ) continue;
-        pickCandidates.push(cid);
-      }
-    }
-
-    for (let i = 0; i <= steps; i++) {
-      const s = lerp(sTop, sBottom, i / steps);
-      rayPoint.copy(origin).addScaledVector(direction, s);
-      const cell = terrain.cellAt(rayPoint.x, rayPoint.z, surface);
-      if (cell) {
-        const cid = cell.countryId || 0;
-        const p = cid > 0 ? pushes[cid] : null;
-        if (!p || p.x * p.x + p.y * p.y < 0.09) {
-          const liftWorld = activePlateLiftCells(cid) / scale;
-          if (rayPoint.y <= cell.top + liftWorld) return cell;
-        }
-      }
-      if (pickCandidates.length > 0) {
-        for (let k = 0; k < pickCandidates.length; k++) {
-          const cid = pickCandidates[k];
-          const p = pushes[cid];
-          const shifted = terrain.cellAt(rayPoint.x - p.x, rayPoint.z - p.y, surface);
-          if (shifted && shifted.countryId === cid && rayPoint.y <= shifted.top) return shifted;
-        }
-      }
-    }
-    return null;
+    return terrain.pickRay(origin, direction, selCountryId, activePlateLiftCells);
   }
 
   let hoverCell = null;
@@ -425,27 +369,43 @@ async function start() {
 
   let down = null;
   canvas.addEventListener('pointermove', e => {
+    if (down && e.buttons === 0) down = null;
     toNdc(e, pointer);
     pointerPx.x = e.clientX; pointerPx.y = e.clientY;
     pointerInside = true;
-    wake();
+    pointerDirty = true;
+    wake(0.8);
   });
-  canvas.addEventListener('pointerleave', () => { pointerInside = false; wake(); });
+  canvas.addEventListener('pointerleave', () => {
+    pointerInside = false;
+    pointerDirty = true;
+    wake(0.8);
+  });
   canvas.addEventListener('pointerdown', e => {
     cancelResetFlight();
+    hasZoomAnchor = false;
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    wake(0.8);
   });
-  canvas.addEventListener('pointerup', e => {
+  const handlePointerRelease = e => {
     if (!down) return;
-    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const prevDown = down;
     down = null;
+    pointerDirty = true;
+    wake(0.8);
+    if (e.target !== canvas) return;
+    const moved = Math.hypot(e.clientX - prevDown.x, e.clientY - prevDown.y);
     if (moved > 5 || e.button !== 0) return;
-    const cell = pick(toNdc(e));
+    const cell = pick(toNdc(e, tmpNdc));
     if (cell && cell.countryId) select(cell);
     else clearSelection();
-  });
+  };
+  addEventListener('pointerup', handlePointerRelease);
+  addEventListener('pointercancel', () => { down = null; pointerDirty = true; wake(0.6); });
+  addEventListener('blur', () => { down = null; pointerInside = false; pointerDirty = true; wake(0.6); });
+
   canvas.addEventListener('dblclick', e => {
-    zoomTo(zoomGoal * 2.4, toNdc(e), true);
+    zoomTo(zoomGoal * 2.4, toNdc(e, tmpNdc), true);
   });
   addEventListener('keydown', e => {
     if (e.target instanceof HTMLInputElement) return;
@@ -454,6 +414,7 @@ async function start() {
     else if (e.key === '0') resetView();
     else if (e.key === 'b' || e.key === 'B') setBordersOn(!bordersOn);
     else if (e.key === 'Escape') clearSelection();
+    else if (e.key.startsWith('Arrow')) wake(1.2);
   });
 
   function select(cell) {
@@ -463,16 +424,17 @@ async function start() {
     const sx = cell.cx + (p ? p.x : 0);
     const sz = cell.cz + (p ? p.y : 0);
     shared.uSel.value.set(sx, sz);
-    shared.uRipple.value.set(sx, sz, clock.elapsedTime, 1);
+    shared.uRipple.value.set(sx, sz, nowSec(), 1);
     selAmt.x = 0; selAmt.v = 10; selAmt.target = 1;
     updateCountryChip();
-    wake(2);
+    wake(2.2);
   }
   function clearSelection() {
     if (!selected && !selCountryId) return;
     selected = null;
     selCountryId = 0;
     selAmt.target = 0;
+    pointerDirty = true;
     updateCountryChip();
     wake(1.4);
   }
@@ -482,7 +444,9 @@ async function start() {
   const tooltip = $('#tooltip');
   const countryRowEl = tooltip.querySelector('[data-country-row]');
   const countryNameEl = tooltip.querySelector('[data-country]');
-  const tip = { x: 0, y: 0, shown: false, placed: false, key: '' };
+  const tipNameEl = tooltip.querySelector('[data-name]');
+  const tipElevEl = tooltip.querySelector('[data-elev]');
+  const tip = { x: 0, y: 0, w: 204, h: 72, shown: false, placed: false, key: '', sizeDirty: true };
   const fmtElevation = e => e >= 255 ? '8,000+ m' : `${(e * 32).toLocaleString()} m`;
   const fmtKm = km => km >= 10 ? `${Math.round(km)} km` : `${km.toFixed(1)} km`;
   let lastScaleText = '';
@@ -500,8 +464,9 @@ async function start() {
     const band = elevationBandFor(cell.elevation);
     const subColor = altitudeTintHex(biome.color, cell.elevation);
     tooltip.style.setProperty('--swatch', subColor);
-    tooltip.querySelector('[data-name]').textContent = biome.name;
-    tooltip.querySelector('[data-elev]').textContent = `${fmtElevation(cell.elevation)} · ${band.name}`;
+    tipNameEl.textContent = biome.name;
+    tipElevEl.textContent = `${fmtElevation(cell.elevation)} · ${band.name}`;
+    tip.sizeDirty = true;
   }
 
   function updateScale() {
@@ -528,19 +493,31 @@ async function start() {
       tip.placed = show;
     }
     if (!show) return;
-    const rect = tooltip.getBoundingClientRect();
+    // Measure tooltip dimensions only when its content or viewport size changed (no per-frame layout reflow)
+    if (tip.sizeDirty) {
+      tip.w = tooltip.offsetWidth || 204;
+      tip.h = tooltip.offsetHeight || 72;
+      tip.sizeDirty = false;
+    }
     let tx = pointerPx.x + 18, ty = pointerPx.y + 18;
-    if (tx + rect.width > innerWidth - 12) tx = pointerPx.x - rect.width - 18;
-    if (ty + rect.height > innerHeight - 12) ty = pointerPx.y - rect.height - 18;
+    if (tx + tip.w > innerWidth - 12) tx = pointerPx.x - tip.w - 18;
+    if (ty + tip.h > innerHeight - 12) ty = pointerPx.y - tip.h - 18;
     const k = damp(dt, 24);
     tip.x += (tx - tip.x) * k;
     tip.y += (ty - tip.y) * k;
     tooltip.style.transform = `translate3d(${tip.x.toFixed(1)}px, ${tip.y.toFixed(1)}px, 0)`;
   }
 
-  // ---------- render loop (zero GC allocations + software-WebGL paced) ----------
+  // ---------- True on-demand render loop (zero idle CPU + single-rAF guarded + software-WebGL paced) ----------
   let awakeUntil = 0;
-  function wake(seconds = 1.2) { awakeUntil = Math.max(awakeUntil, clock.elapsedTime + seconds); }
+  let rafId = 0;
+  let inFrame = false;
+  let swBusy = false;
+  let lastFrameSec = nowSec();
+  let lastCamZoom = -1;
+  let lastCamX = NaN;
+  let lastCamZ = NaN;
+
   const before = new THREE.Vector3();
   const after = new THREE.Vector3();
   const hoverTarget = new THREE.Vector2();
@@ -562,29 +539,30 @@ async function start() {
     setTimeout(poll, 5);
   }
 
-  let swBusy = false;
-  function scheduleNext() {
-    if (isSoftwareGl) {
-      if (swBusy) return;
-      swBusy = true;
-      afterDraw(() => {
-        swBusy = false;
-        requestAnimationFrame(frame);
-      });
-    } else {
-      requestAnimationFrame(frame);
-    }
+  function ensureLoop(resetClock = false) {
+    if (rafId || swBusy || inFrame) return;
+    if (resetClock) lastFrameSec = nowSec();
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function wake(seconds = 1.2) {
+    const dur = typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : 1.2;
+    const base = Number.isFinite(awakeUntil) ? awakeUntil : 0;
+    awakeUntil = Math.max(base, nowSec() + dur);
+    ensureLoop(true);
   }
 
   function frame() {
-    const dt = Math.min(clock.getDelta(), 1 / 20);
-    const time = clock.elapsedTime;
+    rafId = 0;
+    inFrame = true;
+    const time = nowSec();
+    const dt = clamp(time - lastFrameSec, 1 / 240, 1 / 20);
+    lastFrameSec = time;
     shared.uTime.value = time;
 
     let zoomingFast = false;
 
     if (resetFlight) {
-      // Fly back to the continent overview without MapControls inertia.
       const rawT = clamp((time - resetFlight.start) / resetFlight.duration, 0, 1);
       const zEase = easeInOutCubic(rawT);
       const pEase = easeOutCubic(rawT);
@@ -605,23 +583,23 @@ async function start() {
         resetFlight = null;
         zoomGoal = 1;
         logZoomVel = 0;
-        // Cleanly sync MapControls internal state without leftover damping velocity
         const prevDamp = controls.enableDamping;
         controls.enableDamping = false;
         controls.update();
         controls.enableDamping = prevDamp;
       }
-      wake(0.5);
     } else {
-      // Critically-damped spring on log(zoom) for crisp, zero-lag wheel & button zoom
+      // Exact analytical critically-damped spring on log(zoom): unconditionally stable at any framerate
       const lz = Math.log(camera.zoom), lg = Math.log(zoomGoal);
       const zoomDiff = lg - lz;
       if (Math.abs(zoomDiff) > 1e-4 || Math.abs(logZoomVel) > 1e-4) {
         const hadAnchor = hasZoomAnchor && ground(zoomAnchor, before);
         const omega = Math.sqrt(zoomStiffness);
-        const dampCoeff = 2 * omega;
-        logZoomVel += (zoomDiff * zoomStiffness - logZoomVel * dampCoeff) * dt;
-        let nextLog = lz + logZoomVel * dt;
+        const exp = Math.exp(-omega * dt);
+        const c1 = lz - lg;
+        const c2 = logZoomVel + omega * c1;
+        let nextLog = lg + (c1 + c2 * dt) * exp;
+        logZoomVel = (logZoomVel - omega * c2 * dt) * exp;
         if (Math.abs(lg - nextLog) < 1.5e-3 && Math.abs(logZoomVel) < 1.5e-2) {
           nextLog = lg;
           logZoomVel = 0;
@@ -633,9 +611,7 @@ async function start() {
           controls.target.add(before.sub(after));
         }
         zoomingFast = Math.abs(zoomDiff) > 0.06 || Math.abs(logZoomVel) > 0.35;
-        wake(0.6);
       }
-      setPose();
       const zoomBefore = camera.zoom;
       controls.update(dt);
       if (camera.zoom !== zoomBefore) {
@@ -647,8 +623,21 @@ async function start() {
       setPose();
     }
 
+    const cameraMoved =
+      Math.abs(camera.zoom - lastCamZoom) > 1e-5 ||
+      Math.abs(controls.target.x - lastCamX) > 1e-5 ||
+      Math.abs(controls.target.z - lastCamZ) > 1e-5;
+    if (cameraMoved) {
+      lastCamZoom = camera.zoom;
+      lastCamX = controls.target.x;
+      lastCamZ = controls.target.z;
+    }
+
+    let didRender = false;
+    let keepAnimating = false;
+
     if (terrain) {
-      const transitioning = terrain.update({
+      const terrainActive = terrain.update({
         zoom: camera.zoom,
         zoomGoal,
         zooming: zoomingFast,
@@ -659,13 +648,19 @@ async function start() {
         time,
         forceBase: !!resetFlight,
       });
-      if (transitioning) wake(0.7);
 
-      // Skip heavy raymarch picking while flying/zooming rapidly so zoom animations stay locked at 60fps
-      let pushSettling = false;
-      const cell = (pointerInside && !down && !resetFlight && !zoomingFast)
-        ? pick(pointer)
-        : (down ? hoverCell : null);
+      // Only run zero-GC raymarch picking when pointer, camera, terrain, or country push actually changed
+      let cell = hoverCell;
+      if (!pointerInside || resetFlight || zoomingFast) {
+        cell = null;
+        pointerDirty = false;
+      } else if (!down) {
+        if (pointerDirty || cameraMoved || terrainActive || shared.uFocusAmt.value > 0.01) {
+          cell = pick(pointer);
+          pointerDirty = false;
+        }
+      }
+
       if (cell?.key !== hoverCell?.key) {
         if (cell && (!hoverCell || hoverAmt.x < 0.05)) {
           const p0 = cell.countryId ? shared.uCountryPush.value[cell.countryId] : null;
@@ -673,6 +668,9 @@ async function start() {
         }
         if (cell && hoverCell) { hoverAmt.v += 2.2; }
         hoverCell = cell;
+        if (cell) {
+          tmpColor.set(altitudeTintHex(biomes[cell.cover].color, cell.elevation));
+        }
         canvas.style.cursor = cell ? 'pointer' : (selCountryId ? 'zoom-out' : '');
       }
       hoverAmt.target = hoverCell ? 1 : 0;
@@ -752,7 +750,7 @@ async function start() {
           maxPushErr = err;
         }
       }
-      pushSettling = maxPushErr > 0.008;
+      const pushSettling = maxPushErr > 0.008;
 
       shared.uSelAmt.value = Math.max(0, selAmt.step(dt));
 
@@ -769,8 +767,7 @@ async function start() {
         const haloSpread = lerp(2.2, 6.2, zoomedOutWeight) + 0.25 * pulse;
         hoverHalo.scale.setScalar(haloSpread / s);
         hoverHalo.material.opacity = lerp(0.24, 0.34, zoomedOutWeight) * pulse * Math.min(1, shared.uHoverAmt.value);
-        const subHex = altitudeTintHex(biomes[hoverCell.cover].color, hoverCell.elevation);
-        hoverHalo.material.color.copy(tmpColor.set(subHex));
+        hoverHalo.material.color.copy(tmpColor);
       }
 
       selectHalo.visible = shared.uSelAmt.value > 0.01 && !!selected;
@@ -800,32 +797,63 @@ async function start() {
         Math.abs(shared.uFocusAmt.value - focusTarget) > 0.005 ||
         Math.abs(shared.uLockedAmt.value - lockedTarget) > 0.005;
 
+      const zoomSettling = Math.abs(Math.log(zoomGoal) - Math.log(camera.zoom)) > 1e-4 || Math.abs(logZoomVel) > 1e-4;
       const glowingActive = shared.uFocusAmt.value > 0.005;
 
-      const animating = time < awakeUntil || !!resetFlight || !hoverAmt.settled || !selAmt.settled
-        || settlingModes || glowingActive || hoverHalo.visible || selectHalo.visible
-        || time - shared.uRipple.value.z < 3
-        || time - terrain.appear.time < 1.2;
-      if (animating) renderer.render(scene, camera);
-    } else if (time < awakeUntil) {
+      keepAnimating =
+        cameraMoved ||
+        terrainActive ||
+        zoomSettling ||
+        time < awakeUntil ||
+        !!resetFlight ||
+        !hoverAmt.settled ||
+        !selAmt.settled ||
+        settlingModes ||
+        glowingActive ||
+        hoverHalo.visible ||
+        selectHalo.visible ||
+        time - shared.uRipple.value.z < 3 ||
+        time - terrain.appear.time < 1.2;
+
+      if (keepAnimating || forceRenderNext) {
+        forceRenderNext = false;
+        renderer.render(scene, camera);
+        didRender = true;
+      }
+    } else if (time < awakeUntil || forceRenderNext) {
+      forceRenderNext = false;
       renderer.render(scene, camera);
+      didRender = true;
+      keepAnimating = time < awakeUntil;
     }
 
-    scheduleNext();
+    inFrame = false;
+
+    if (keepAnimating) {
+      if (isSoftwareGl && didRender) {
+        swBusy = true;
+        afterDraw(() => {
+          swBusy = false;
+          ensureLoop(false);
+        });
+      } else {
+        ensureLoop(false);
+      }
+    }
   }
 
   addEventListener('resize', resize);
   resize();
   setPose();
-  requestAnimationFrame(frame);
 
   terrain = await createTerrain(scene);
-  // Pre-warm all pooled shaders once on GPU so zooming never stutters on first level jump
+  // Pre-warm both box and chamfered detail shaders once on GPU so zooming never stutters on first level jump
   if (!isSoftwareGl) terrain.prewarm(renderer, camera);
 
   status.classList.add('done');
   setTimeout(() => (status.hidden = true), 550);
-  wake(3.2);
+  forceRenderNext = true;
+  wake(2.8);
 }
 
 start().catch(error => {

@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import asia from './asia.json';
 
 // World units: one level-0 cell = 1 unit. Level L rasters have 2^L cells per unit.
 export const { width, rows, maxLevel: MAX_LEVEL, bounds } = asia;
 const REGION_BUDGET = 11000;
-const DETAIL_BUDGET = 4800;
+const DETAIL_BUDGET = 5200;
+const WINDOW_MARGIN = 0.22;
 
 // IGBP land-cover classes (index = value stored in the red channel of public/asia/*.png).
 // Cohesive dusk orange-red-purple cartographic palette: each biome family owns a distinct hue lane
@@ -138,7 +137,7 @@ export function altitudeTintHex(hex, elevation) {
   return `#${toHex(rr)}${toHex(rg)}${toHex(rb)}`;
 }
 
-// Precompute 20 covers × 256 elevations in linear RGB once so neither CPU fill() nor GPU vertex shader runs HSL math!
+// Precompute 20 covers × 256 elevations in linear RGB once so neither CPU fill nor GPU vertex shader runs HSL math.
 const colorLutLin = new Float32Array(20 * 256 * 3);
 for (let c = 0; c < biomes.length; c++) {
   if (!biomes[c]) continue;
@@ -194,11 +193,18 @@ export function columnTop(elevation, scale) {
   return TOP + smoothRelief * 0.65 + terraced * 0.35;
 }
 
-// Precompute column extra heights per level and elevation.
+// Precompute column extra heights and world-space tops per level and elevation.
 const extraLut = Array.from({ length: MAX_LEVEL + 1 }, (_, level) => {
   const s = 2 ** level;
   const arr = new Float32Array(256);
   for (let e = 0; e < 256; e++) arr[e] = columnTop(e, s) - TOP;
+  return arr;
+});
+
+const worldTopLut = Array.from({ length: MAX_LEVEL + 1 }, (_, level) => {
+  const s = 2 ** level;
+  const arr = new Float32Array(256);
+  for (let e = 0; e < 256; e++) arr[e] = columnTop(e, s) / s;
   return arr;
 });
 
@@ -227,7 +233,7 @@ export const shared = {
 const VERT_HEAD = /* glsl */`
 attribute vec3 aInst;   // world x, world z, column extra height (cells)
 attribute vec3 aColor;  // precomputed linear RGB (hypsometric color + subtle hillshade)
-attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: perimeterMask(W,E,N,S), w: borderFlag
+attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: southPerim, w: borderFlag
 uniform float uTime, uCell, uHoverAmt, uSelAmt, uSelLift, uAppear, uAppearR;
 uniform float uHoverCore, uHoverSpread, uHoverScale, uHoverLift;
 uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
@@ -515,7 +521,7 @@ function makeMaterial(detail, cell) {
   });
   const local = {
     uCell: { value: cell },
-    uHalfSize: { value: detail ? 0.415 : 0.43 },
+    uHalfSize: { value: detail ? 0.42 : 0.43 },
     uDetail: { value: detail ? 1.0 : 0.0 },
     uAppear: { value: -100 },
     uAppearC: { value: new THREE.Vector2() },
@@ -534,12 +540,12 @@ function makeMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v11' : 'voxel-phong-simple-v11');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v12' : 'voxel-phong-simple-v12');
   material.userData.local = local;
   return material;
 }
 
-function cull(geometry, y) {
+function cullBottom(geometry, y) {
   const pos = geometry.attributes.position;
   const src = geometry.index.array;
   const kept = [];
@@ -552,10 +558,101 @@ function cull(geometry, y) {
   return geometry;
 }
 
+/**
+ * Custom 38-triangle chamfered top-bevel voxel prism (2.8× lighter than RoundedBoxGeometry's 106 tris).
+ * Bottom ring sits at y=0 (open bottom), upper shoulder at y=TOP-0.095 (>0.41 so extra height stretches cleanly),
+ * and top cap at y=TOP with crisp flat top normals and 45° beveled rim normals.
+ */
 function detailGeometry() {
-  const tile = new RoundedBoxGeometry(0.83, TOP, 0.83, 1, 0.13).translate(0, TOP / 2, 0);
-  tile.deleteAttribute('uv');
-  return cull(mergeVertices(tile), 0.001);
+  const H = 0.42;
+  const C = 0.082;
+  const A = H - C;
+  const BH = 0.095;
+  const BI = 0.082;
+  const H2 = H - BI;
+  const A2 = A - BI * 0.41421356;
+  const y0 = 0;
+  const y1 = TOP - BH; // 0.725 > 0.41
+  const y2 = TOP;
+
+  // 8-point chamfered footprint in CCW order around +Y
+  const outer = [
+    [ A,  H], [ H,  A], [ H, -A], [ A, -H],
+    [-A, -H], [-H, -A], [-H,  A], [-A,  H],
+  ];
+  const inner = [
+    [ A2,  H2], [ H2,  A2], [ H2, -A2], [ A2, -H2],
+    [-A2, -H2], [-H2, -A2], [-H2,  A2], [-A2,  H2],
+  ];
+  const INV_SQRT2 = Math.SQRT1_2;
+  const sideNormals = [
+    [ INV_SQRT2, 0,  INV_SQRT2], // SE corner (0->1)
+    [ 1,         0,  0        ], // E wall    (1->2)
+    [ INV_SQRT2, 0, -INV_SQRT2], // NE corner (2->3)
+    [ 0,         0, -1        ], // N wall    (3->4)
+    [-INV_SQRT2, 0, -INV_SQRT2], // NW corner (4->5)
+    [-1,         0,  0        ], // W wall    (5->6)
+    [-INV_SQRT2, 0,  INV_SQRT2], // SW corner (6->7)
+    [ 0,         0,  1        ], // S wall    (7->0)
+  ];
+
+  const positions = [];
+  const normals = [];
+  const indices = [];
+
+  const pushVert = (x, y, z, nx, ny, nz) => {
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    normals.push(nx, ny, nz);
+    return idx;
+  };
+
+  // 1) 8 vertical walls/corner chamfers (16 tris)
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) & 7;
+    const [nx, ny, nz] = sideNormals[i];
+    const [x0, z0] = outer[i];
+    const [x1, z1] = outer[j];
+    const b0 = pushVert(x0, y0, z0, nx, ny, nz);
+    const b1 = pushVert(x1, y0, z1, nx, ny, nz);
+    const u1 = pushVert(x1, y1, z1, nx, ny, nz);
+    const u0 = pushVert(x0, y1, z0, nx, ny, nz);
+    indices.push(b0, b1, u1, b0, u1, u0);
+  }
+
+  // 2) 8 top bevel quads angled ~45° upward (16 tris)
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) & 7;
+    const [sx, , sz] = sideNormals[i];
+    const nx = sx * INV_SQRT2;
+    const ny = INV_SQRT2;
+    const nz = sz * INV_SQRT2;
+    const [ox0, oz0] = outer[i];
+    const [ox1, oz1] = outer[j];
+    const [ix0, iz0] = inner[i];
+    const [ix1, iz1] = inner[j];
+    const u0 = pushVert(ox0, y1, oz0, nx, ny, nz);
+    const u1 = pushVert(ox1, y1, oz1, nx, ny, nz);
+    const t1 = pushVert(ix1, y2, iz1, nx, ny, nz);
+    const t0 = pushVert(ix0, y2, iz0, nx, ny, nz);
+    indices.push(u0, u1, t1, u0, t1, t0);
+  }
+
+  // 3) Flat top octagon cap (6 tris) with strict (0, 1, 0) normal
+  const capStart = positions.length / 3;
+  for (let i = 0; i < 8; i++) {
+    const [ix, iz] = inner[i];
+    pushVert(ix, y2, iz, 0, 1, 0);
+  }
+  for (let i = 1; i < 7; i++) {
+    indices.push(capStart, capStart + i, capStart + i + 1);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
 async function loadLevel(level) {
@@ -638,7 +735,6 @@ export async function createTerrain(scene) {
         if (wz < entry.minZ) entry.minZ = wz;
         if (wz > entry.maxZ) entry.maxZ = wz;
 
-        // Accumulate shared frontier outward normals (from cid toward neighbor nCid)
         if (x + 1 < W && drawable[data[i + 4]]) {
           const eCid = data[i + 6];
           if (eCid > 0 && eCid !== cid) {
@@ -706,13 +802,11 @@ export async function createTerrain(scene) {
           uz = bv[1] / bl;
         }
       }
-      // Monotonically non-decreasing radial scale so inner nations never overtake outer nations
       const mag = 0.92 + 0.16 * (1 - Math.exp(-d / 45));
       cached[cid * 2] = ux * mag;
       cached[cid * 2 + 1] = uz * mag;
     }
 
-    // Iterative border-normal relaxation so adjacent countries cascade cleanly apart without colliding
     for (let iter = 0; iter < 14; iter++) {
       for (let e = 0; e < borderEdges.length; e++) {
         const edge = borderEdges[e];
@@ -751,76 +845,49 @@ export async function createTerrain(scene) {
   }
 
   const templates = {
-    false: cull(new THREE.BoxGeometry(0.86, TOP, 0.86).translate(0, TOP / 2, 0), 0.001),
+    false: cullBottom(new THREE.BoxGeometry(0.86, TOP, 0.86).translate(0, TOP / 2, 0), 0.001),
     true: detailGeometry(),
   };
 
-  let current = null;
-  let outgoing = null;
-  let transitionStart = 0;
-  let transitionDuration = 0.30;
-
-  function allocate(layer, capacity) {
-    const template = templates[layer.detail];
+  function createInstancedGeometry(detail, capacity, dynamic) {
+    const template = templates[detail];
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setIndex(template.index.clone());
     for (const name of ['position', 'normal']) geometry.setAttribute(name, template.attributes[name].clone());
+    const usage = dynamic ? THREE.DynamicDrawUsage : THREE.StaticDrawUsage;
     const instAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-    instAttr.setUsage(THREE.DynamicDrawUsage);
+    instAttr.setUsage(usage);
     geometry.setAttribute('aInst', instAttr);
     const colAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-    colAttr.setUsage(THREE.DynamicDrawUsage);
+    colAttr.setUsage(usage);
     geometry.setAttribute('aColor', colAttr);
     const borderAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-    borderAttr.setUsage(THREE.DynamicDrawUsage);
+    borderAttr.setUsage(usage);
     geometry.setAttribute('aBorder', borderAttr);
     geometry.instanceCount = 0;
-    layer.mesh.geometry?.dispose();
-    layer.mesh.geometry = geometry;
-    layer.capacity = capacity;
+    return geometry;
   }
 
-  // Use boxes for overview levels and beveled geometry for close-ups.
-  function createPooledLayer(level, detail, initialCapacity) {
-    const scale = 2 ** level;
-    const material = makeMaterial(detail, 1 / scale);
-    const mesh = new THREE.Mesh(undefined, material);
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    const layer = {
-      level,
-      detail,
-      scale,
-      maxTop: columnTop(255, scale),
-      mesh,
-      material,
-      rect: null,
-      capacity: 0,
-      staticFull: level === 0,
-    };
-    allocate(layer, initialCapacity);
-    scene.add(mesh);
-    return layer;
-  }
-
-  function fill(layer, rect) {
-    const raster = levels[layer.level];
+  /**
+   * Populate an InstancedBufferGeometry from raster rectangle [left, right, top, bottom].
+   * Returns the number of drawable land instances written.
+   */
+  function fillGeometry(geometry, level, detail, left, right, top, bottom) {
+    const raster = levels[level];
     const { data, width: W, height: H } = raster;
-    const [left, right, top, bottom] = rect;
-    const needed = (right - left) * (bottom - top);
-    if (needed > layer.capacity) allocate(layer, Math.ceil(needed * 1.2));
-    const { aInst: instAttr, aColor: colAttr, aBorder: borderAttr } = layer.mesh.geometry.attributes;
+    const { aInst: instAttr, aColor: colAttr, aBorder: borderAttr } = geometry.attributes;
     const out = instAttr.array;
     const colOut = colAttr.array;
     const bOut = borderAttr.array;
-    const s = layer.scale;
+    const s = 2 ** level;
     const invS = 1 / s;
     const halfW = width * 0.5;
     const halfR = rows * 0.5;
-    const extras = extraLut[layer.level];
-    const reliefScale = layer.detail ? 0.20 : 0.25;
+    const extras = extraLut[level];
+    const reliefScale = detail ? 0.20 : 0.25;
     const stride = W << 2;
     let n = 0;
+
     for (let y = top; y < bottom; y++) {
       const rowOffset = y * W;
       const wz = (y + 0.5) * invS - halfR;
@@ -863,7 +930,6 @@ export async function createTerrain(scene) {
             } else if (!hasSouth) {
               southPerim = 1;
             } else {
-              // Filter out 1-cell interior ponds/rivers or stray unclassified holes inside the country
               const hasS2 = y + 2 < H;
               const s2Same = hasS2 && drawable[data[i + (stride << 1)]] && data[i + (stride << 1) + 2] === countryId;
               const swSame = x > 0 && drawable[data[i + stride - 4]] && data[i + stride - 2] === countryId;
@@ -901,6 +967,7 @@ export async function createTerrain(scene) {
         n++;
       }
     }
+
     instAttr.clearUpdateRanges();
     colAttr.clearUpdateRanges();
     borderAttr.clearUpdateRanges();
@@ -908,86 +975,189 @@ export async function createTerrain(scene) {
       instAttr.addUpdateRange(0, n * 3);
       colAttr.addUpdateRange(0, n * 3);
       borderAttr.addUpdateRange(0, n * 4);
+      instAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+      borderAttr.needsUpdate = true;
     }
-    instAttr.needsUpdate = true;
-    colAttr.needsUpdate = true;
-    borderAttr.needsUpdate = true;
-    layer.mesh.geometry.instanceCount = n;
-    layer.rect = rect;
+    geometry.instanceCount = n;
+    return n;
   }
 
-  const layers = levels.map((_, level) => {
+  /**
+   * Double-buffered single-draw-call layer per dynamic level:
+   * - Level 0 uses a single static mesh covering all of Asia (never rewritten after startup).
+   * - Levels 1–4 each own TWO pre-allocated InstancedBufferGeometry meshes (ping-pong A/B)
+   *   sharing one material. Refilling swaps to the idle buffer so we NEVER overwrite an
+   *   in-flight VBO, keeping draw calls at 1 per level and avoiding tile overdraw completely.
+   */
+  const levelInfos = levels.map((raster, level) => {
+    const scale = 2 ** level;
     const detail = level >= 2;
-    const capacity = level === 0 ? width * rows : detail ? DETAIL_BUDGET : REGION_BUDGET;
-    return createPooledLayer(level, detail, capacity);
+    const material = makeMaterial(detail, 1 / scale);
+    const staticFull = level === 0;
+    const info = {
+      level,
+      scale,
+      detail,
+      maxTop: columnTop(255, scale),
+      material,
+      staticFull,
+      slots: [],
+      activeIdx: 0,
+      rect: null,
+    };
+
+    if (staticFull) {
+      let landCount = 0;
+      const d0 = raster.data;
+      for (let i = 0; i < d0.length; i += 4) {
+        if (drawable[d0[i]]) landCount++;
+      }
+      const geometry = createInstancedGeometry(false, Math.max(1, landCount), false);
+      fillGeometry(geometry, 0, false, 0, raster.width, 0, raster.height);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      info.slots.push({ mesh, geometry, capacity: Math.max(1, landCount) });
+      info.rect = [0, raster.width, 0, raster.height];
+    } else {
+      // Pre-allocate above the 1.22× hysteresis ceiling so dragging/zooming never reallocates VBOs
+      const initialCap = detail ? Math.ceil(DETAIL_BUDGET * 1.35) : Math.ceil(REGION_BUDGET * 1.35);
+      for (let b = 0; b < 2; b++) {
+        const geometry = createInstancedGeometry(detail, initialCap, true);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        scene.add(mesh);
+        info.slots.push({ mesh, geometry, capacity: initialCap });
+      }
+    }
+    return info;
   });
-  // Keep the continent overview ready for reset.
-  fill(layers[0], [0, levels[0].width, 0, levels[0].height]);
+
+  function setLevelVisibility(level, visible) {
+    if (level < 0) return;
+    const info = levelInfos[level];
+    if (!visible) {
+      for (let i = 0; i < info.slots.length; i++) info.slots[i].mesh.visible = false;
+    } else {
+      for (let i = 0; i < info.slots.length; i++) {
+        info.slots[i].mesh.visible = i === info.activeIdx;
+      }
+    }
+  }
+
+  function refillLevel(info, rect) {
+    const [left, right, top, bottom] = rect;
+    const needed = (right - left) * (bottom - top);
+    // Swap to the idle buffer (ping-pong) so we never stall on an in-flight GPU VBO
+    const nextIdx = info.slots.length > 1 ? (info.activeIdx ^ 1) : 0;
+    const prevSlot = info.slots[info.activeIdx];
+    const nextSlot = info.slots[nextIdx];
+
+    if (needed > nextSlot.capacity) {
+      const nextCap = Math.ceil(needed * 1.2);
+      const newGeo = createInstancedGeometry(info.detail, nextCap, true);
+      nextSlot.mesh.geometry.dispose();
+      nextSlot.mesh.geometry = newGeo;
+      nextSlot.geometry = newGeo;
+      nextSlot.capacity = nextCap;
+    }
+
+    fillGeometry(nextSlot.geometry, info.level, info.detail, left, right, top, bottom);
+    const wasVisible = prevSlot.mesh.visible;
+    prevSlot.mesh.visible = false;
+    nextSlot.mesh.visible = wasVisible;
+    info.activeIdx = nextIdx;
+    info.rect = rect;
+  }
+
+  let currentLevel = -1;
+  let outgoingLevel = -1;
+  let transitionStart = 0;
+  let transitionDuration = 0.28;
 
   function finishTransition() {
-    if (!outgoing) return;
-    outgoing.mesh.visible = false;
-    const outLocal = outgoing.material.userData.local;
+    if (outgoingLevel < 0) return;
+    setLevelVisibility(outgoingLevel, false);
+    const outLocal = levelInfos[outgoingLevel].material.userData.local;
     outLocal.uTransMode.value = 0;
     outLocal.uTransTime.value = 1;
-    outgoing = null;
-    if (current) {
-      const local = current.material.userData.local;
+    outgoingLevel = -1;
+    if (currentLevel >= 0) {
+      const local = levelInfos[currentLevel].material.userData.local;
       local.uTransMode.value = 0;
       local.uTransTime.value = 1;
     }
   }
 
-  function pickLevel(zoom, curLvl) {
+  /**
+   * Resolve the ideal LOD level with strong hysteresis on BOTH zoom and unclamped viewport cell count.
+   * Evaluating unclamped dimensions guarantees dragging near map edges never triggers spurious LOD bounces.
+   */
+  function resolveLevel(zoom, halfX, halfZ, curLvl) {
     const logZ = Math.log2(zoom);
-    let lvl = curLvl;
-    while (lvl < MAX_LEVEL && logZ >= lvl + 1.05) lvl++;
-    while (lvl > 0 && logZ < lvl - 0.12) lvl--;
+    let desired = curLvl < 0 ? 0 : curLvl;
+    while (desired < MAX_LEVEL && logZ >= desired + 1.02) desired++;
+    while (desired > 0 && logZ < desired - 0.16) desired--;
+
+    let lvl = desired;
+    const marginScale = 1 + 2 * WINDOW_MARGIN;
+    while (lvl > 0) {
+      const scale = 2 ** lvl;
+      const visW = halfX * 2 * scale + 4;
+      const visH = halfZ * 2 * scale + 8;
+      const rectArea = (visW * marginScale) * (visH * marginScale);
+      const baseBudget = lvl >= 2 ? DETAIL_BUDGET : REGION_BUDGET;
+      // Upgrading requires fitting comfortably (0.92×); staying allows up to 1.22× before dropping down
+      const limit = lvl === curLvl ? baseBudget * 1.22 : baseBudget * 0.92;
+      if (rectArea <= limit) break;
+      lvl--;
+    }
     return lvl;
   }
 
-  function computeWindow(level, view) {
-    let lvl = level;
-    while (true) {
-      const scale = 2 ** lvl;
-      const raster = levels[lvl];
-      const vis = [
-        Math.max(0, Math.floor((view.center.x - view.halfX + width / 2) * scale) - 2),
-        Math.min(raster.width, Math.ceil((view.center.x + view.halfX + width / 2) * scale) + 2),
-        Math.max(0, Math.floor((view.center.z - view.halfZ + rows / 2) * scale) - 2),
-        Math.min(raster.height, Math.ceil((view.center.z + view.halfZ + rows / 2) * scale) + 6),
-      ];
-      if (lvl === 0) {
-        return { level: 0, vis: [0, raster.width, 0, raster.height], rect: [0, raster.width, 0, raster.height] };
-      }
-      // Lean 16% prefetch margin keeps triangle count ~2× lighter while avoiding pan thrashing
-      const margin = 0.16;
-      const mx = Math.ceil((vis[1] - vis[0]) * margin);
-      const mz = Math.ceil((vis[3] - vis[2]) * margin);
-      const rect = [
-        Math.max(0, vis[0] - mx),
-        Math.min(raster.width, vis[1] + mx),
-        Math.max(0, vis[2] - mz),
-        Math.min(raster.height, vis[3] + mz),
-      ];
-      // Strict GPU triangle budget: rounded levels stay light and snappy even during double-layer transitions
-      const budget = lvl >= 2 ? DETAIL_BUDGET : REGION_BUDGET;
-      if ((rect[1] - rect[0]) * (rect[3] - rect[2]) <= budget) {
-        return { level: lvl, vis, rect };
-      }
-      lvl--;
+  function computeRects(level, view) {
+    const raster = levels[level];
+    if (level === 0) {
+      const full = [0, raster.width, 0, raster.height];
+      return { vis: full, rect: full };
     }
+    const scale = 2 ** level;
+    const vis = [
+      Math.max(0, Math.floor((view.center.x - view.halfX + width * 0.5) * scale) - 2),
+      Math.min(raster.width, Math.ceil((view.center.x + view.halfX + width * 0.5) * scale) + 2),
+      Math.max(0, Math.floor((view.center.z - view.halfZ + rows * 0.5) * scale) - 2),
+      Math.min(raster.height, Math.ceil((view.center.z + view.halfZ + rows * 0.5) * scale) + 6),
+    ];
+    const mx = Math.ceil((vis[1] - vis[0]) * WINDOW_MARGIN);
+    const mz = Math.ceil((vis[3] - vis[2]) * WINDOW_MARGIN);
+    const rect = [
+      Math.max(0, vis[0] - mx),
+      Math.min(raster.width, vis[1] + mx),
+      Math.max(0, vis[2] - mz),
+      Math.min(raster.height, vis[3] + mz),
+    ];
+    return { vis, rect };
+  }
+
+  function rectNeedsFill(info, vis) {
+    const r = info.rect;
+    return !r || vis[0] < r[0] || vis[1] > r[1] || vis[2] < r[2] || vis[3] > r[3];
   }
 
   /**
    * view: { zoom, zoomGoal, center, focus, halfX, halfZ, time, forceBase, zooming }
+   * Returns true if a transition is active.
    */
   function update(view) {
     let active = false;
-    if (outgoing) {
+
+    if (outgoingLevel >= 0) {
       const progress = Math.min(1, (view.time - transitionStart) / transitionDuration);
-      current.material.userData.local.uTransTime.value = progress;
-      outgoing.material.userData.local.uTransTime.value = progress;
+      levelInfos[currentLevel].material.userData.local.uTransTime.value = progress;
+      levelInfos[outgoingLevel].material.userData.local.uTransTime.value = progress;
       if (progress >= 1) {
         finishTransition();
       } else {
@@ -996,61 +1166,48 @@ export async function createTerrain(scene) {
     }
 
     let targetLvl;
-    let vis, rect;
-
     if (view.forceBase) {
       targetLvl = 0;
-      vis = layers[0].rect;
-      rect = layers[0].rect;
     } else {
-      const curLvl = current ? current.level : 0;
-      const desired = pickLevel(view.zoom, curLvl);
-      const win = computeWindow(desired, view);
-      targetLvl = win.level;
-      vis = win.vis;
-      rect = win.rect;
+      targetLvl = resolveLevel(view.zoom, view.halfX, view.halfZ, currentLevel);
 
-      // Avoid mid-click intermediate fill() calls when a zoom button is still flying past an intermediate tier
-      if (current && view.zooming && view.zoomGoal) {
-        const goalLvl = pickLevel(view.zoomGoal, curLvl);
-        if (targetLvl !== current.level && targetLvl !== goalLvl) {
-          if (current.staticFull) return active;
-          const cs = current.scale;
-          const r = current.rect;
-          if (
-            r &&
-            Math.floor((view.center.x - view.halfX + width / 2) * cs) >= r[0] &&
-            Math.ceil((view.center.x + view.halfX + width / 2) * cs) <= r[1] &&
-            Math.floor((view.center.z - view.halfZ + rows / 2) * cs) >= r[2] &&
-            Math.ceil((view.center.z + view.halfZ + rows / 2) * cs) <= r[3]
-          ) {
-            return active;
-          }
+      // Avoid mid-flight intermediate fills when zooming rapidly past a tier toward zoomGoal
+      if (currentLevel >= 0 && view.zooming && view.zoomGoal) {
+        const ratio = view.zoom / view.zoomGoal;
+        const goalLvl = resolveLevel(view.zoomGoal, view.halfX * ratio, view.halfZ * ratio, currentLevel);
+        if (targetLvl !== currentLevel && targetLvl !== goalLvl) {
+          const curInfo = levelInfos[currentLevel];
+          if (curInfo.staticFull) return active;
+          const { vis } = computeRects(currentLevel, view);
+          if (!rectNeedsFill(curInfo, vis)) return active;
         }
       }
     }
 
-    if (!current || current.level !== targetLvl) {
-      const next = layers[targetLvl];
-      if (outgoing && outgoing !== next) finishTransition();
-      else if (outgoing === next) outgoing = null;
+    const { vis, rect } = computeRects(targetLvl, view);
 
-      const previous = current;
-      current = next;
-      if (!current.staticFull) {
-        const r = current.rect;
-        const needsFill = !r || vis[0] < r[0] || vis[1] > r[1] || vis[2] < r[2] || vis[3] > r[3];
-        if (needsFill) fill(current, rect);
+    if (currentLevel !== targetLvl) {
+      if (outgoingLevel >= 0 && outgoingLevel !== targetLvl) {
+        finishTransition();
+      } else if (outgoingLevel === targetLvl) {
+        outgoingLevel = -1;
       }
-      current.mesh.visible = true;
 
-      const local = current.material.userData.local;
-      if (previous && previous !== current) {
-        outgoing = previous;
-        outgoing.mesh.visible = true;
+      const previousLevel = currentLevel;
+      currentLevel = targetLvl;
+      const curInfo = levelInfos[currentLevel];
+      if (!curInfo.staticFull && rectNeedsFill(curInfo, vis)) {
+        refillLevel(curInfo, rect);
+      }
+      setLevelVisibility(currentLevel, true);
+
+      const local = curInfo.material.userData.local;
+      if (previousLevel >= 0 && previousLevel !== currentLevel) {
+        outgoingLevel = previousLevel;
+        setLevelVisibility(outgoingLevel, true);
         transitionStart = view.time;
-        transitionDuration = view.forceBase ? 0.44 : 0.28;
-        const dir = targetLvl < previous.level ? -1 : 1;
+        transitionDuration = view.forceBase ? 0.44 : 0.26;
+        const dir = targetLvl < previousLevel ? -1 : 1;
         const fx = view.focus ? view.focus.x : view.center.x;
         const fz = view.focus ? view.focus.z : view.center.z;
         const radius = Math.hypot(view.halfX, view.halfZ) * 1.15;
@@ -1061,7 +1218,7 @@ export async function createTerrain(scene) {
         local.uTransCenter.value.set(fx, fz);
         local.uTransRadius.value = radius;
 
-        const outLocal = outgoing.material.userData.local;
+        const outLocal = levelInfos[outgoingLevel].material.userData.local;
         outLocal.uTransMode.value = -1;
         outLocal.uTransDir.value = dir;
         outLocal.uTransTime.value = 0;
@@ -1077,25 +1234,20 @@ export async function createTerrain(scene) {
       return true;
     }
 
-    if (!current.staticFull) {
-      const r = current.rect;
-      if (!r || vis[0] < r[0] || vis[1] > r[1] || vis[2] < r[2] || vis[3] > r[3]) {
-        fill(current, rect);
-      }
+    const curInfo = levelInfos[currentLevel];
+    if (!curInfo.staticFull && rectNeedsFill(curInfo, vis)) {
+      refillLevel(curInfo, rect);
     }
     return active;
   }
 
   function surfaceAt() {
-    return current;
+    return currentLevel >= 0 ? levelInfos[currentLevel] : null;
   }
 
-  function cellAt(wx, wz, { level, scale }) {
+  function buildCell(level, scale, x, y) {
     const raster = levels[level];
-    const x = Math.floor((wx + width / 2) * scale);
-    const y = Math.floor((wz + rows / 2) * scale);
-    if (x < 0 || y < 0 || x >= raster.width || y >= raster.height) return null;
-    const i = 4 * (y * raster.width + x);
+    const i = (y * raster.width + x) << 2;
     const cover = raster.data[i];
     if (!drawable[cover]) return null;
     const elevation = raster.data[i + 1];
@@ -1103,43 +1255,170 @@ export async function createTerrain(scene) {
     const lon = bounds.west + (x + 0.5) * (bounds.east - bounds.west) / raster.width;
     return {
       level, scale, x, y, cover, elevation, countryId,
-      key: level + ':' + x + ':' + y,
-      cx: (x + 0.5) / scale - width / 2,
-      cz: (y + 0.5) / scale - rows / 2,
-      top: columnTop(elevation, scale) / scale,
+      key: `${level}:${x}:${y}`,
+      cx: (x + 0.5) / scale - width * 0.5,
+      cz: (y + 0.5) / scale - rows * 0.5,
+      top: worldTopLut[level][elevation],
       lon: lon > 180 ? lon - 360 : lon,
       lat: bounds.north - (y + 0.5) * (bounds.north - bounds.south) / raster.height,
       cellDeg: (bounds.east - bounds.west) / raster.width,
     };
   }
 
+  function cellAt(wx, wz, { level, scale }) {
+    const raster = levels[level];
+    const x = Math.floor((wx + width * 0.5) * scale);
+    const y = Math.floor((wz + rows * 0.5) * scale);
+    if (x < 0 || y < 0 || x >= raster.width || y >= raster.height) return null;
+    return buildCell(level, scale, x, y);
+  }
+
+  /**
+   * Zero-allocation voxel raymarcher: reads typed arrays directly and skips duplicate grid cells,
+   * only allocating a cell object once upon an actual hit.
+   */
+  const pickCandidates = [];
+  function pickRay(origin, direction, selCountryId, activePlateLiftCells) {
+    const surface = surfaceAt();
+    if (!surface) return null;
+    const { level, scale, maxTop } = surface;
+    const raster = levels[level];
+    const data = raster.data;
+    const W = raster.width;
+    const H = raster.height;
+    const tops = worldTopLut[level];
+    const halfW = width * 0.5;
+    const halfR = rows * 0.5;
+    const invScale = 1 / scale;
+
+    const yTop = (maxTop + 3.5) * invScale;
+    const sTop = (yTop - origin.y) / direction.y;
+    const sBottom = (0 - origin.y) / direction.y;
+    const horizontal = Math.hypot(direction.x, direction.z) * Math.abs(sBottom - sTop);
+    const steps = Math.min(320, Math.ceil(horizontal * scale * 2.5) + 2);
+    const ds = (sBottom - sTop) / steps;
+    const pushes = shared.uCountryPush.value;
+
+    const ox = origin.x, oy = origin.y, oz = origin.z;
+    const dx = direction.x, dy = direction.y, dz = direction.z;
+
+    if (selCountryId > 0) {
+      const p = pushes[selCountryId];
+      const px = p.x, pz = p.y;
+      const liftWorld = activePlateLiftCells(selCountryId) * invScale;
+      let lastX = -1, lastY = -1;
+      for (let i = 0; i <= steps; i++) {
+        const s = sTop + ds * i;
+        const rx = ox + dx * s - px;
+        const ry = oy + dy * s;
+        const rz = oz + dz * s - pz;
+        const gx = Math.floor((rx + halfW) * scale);
+        const gy = Math.floor((rz + halfR) * scale);
+        if (gx < 0 || gy < 0 || gx >= W || gy >= H) continue;
+        if (gx === lastX && gy === lastY) {
+          // Still check height because ry decreases along the ray
+          const idx = (gy * W + gx) << 2;
+          if (drawable[data[idx]] && data[idx + 2] === selCountryId && ry <= tops[data[idx + 1]] + liftWorld) {
+            return buildCell(level, scale, gx, gy);
+          }
+          continue;
+        }
+        lastX = gx;
+        lastY = gy;
+        const idx = (gy * W + gx) << 2;
+        if (drawable[data[idx]] && data[idx + 2] === selCountryId && ry <= tops[data[idx + 1]] + liftWorld) {
+          return buildCell(level, scale, gx, gy);
+        }
+      }
+      return null;
+    }
+
+    pickCandidates.length = 0;
+    if (shared.uFocusAmt.value > 0.02) {
+      const tx0 = ox + dx * sTop, tz0 = oz + dz * sTop;
+      const tx1 = ox + dx * sBottom, tz1 = oz + dz * sBottom;
+      const rMinX = Math.min(tx0, tx1) - 1.0;
+      const rMaxX = Math.max(tx0, tx1) + 1.0;
+      const rMinZ = Math.min(tz0, tz1) - 1.0;
+      const rMaxZ = Math.max(tz0, tz1) + 1.0;
+      for (let k = 0; k < countryIds.length; k++) {
+        const cid = countryIds[k];
+        const p = pushes[cid];
+        if (p.x * p.x + p.y * p.y < 0.04) continue;
+        const c = countriesById[cid];
+        if (!c || c.cellCount === 0) continue;
+        if (c.maxX + p.x < rMinX || c.minX + p.x > rMaxX || c.maxZ + p.y < rMinZ || c.minZ + p.y > rMaxZ) continue;
+        pickCandidates.push(cid);
+      }
+    }
+
+    const candLen = pickCandidates.length;
+    for (let i = 0; i <= steps; i++) {
+      const s = sTop + ds * i;
+      const rx = ox + dx * s;
+      const ry = oy + dy * s;
+      const rz = oz + dz * s;
+
+      const gx = Math.floor((rx + halfW) * scale);
+      const gy = Math.floor((rz + halfR) * scale);
+      if (gx >= 0 && gy >= 0 && gx < W && gy < H) {
+        const idx = (gy * W + gx) << 2;
+        if (drawable[data[idx]]) {
+          const cid = data[idx + 2];
+          const p = cid > 0 ? pushes[cid] : null;
+          if (!p || p.x * p.x + p.y * p.y < 0.09) {
+            const liftWorld = activePlateLiftCells(cid) * invScale;
+            if (ry <= tops[data[idx + 1]] + liftWorld) {
+              return buildCell(level, scale, gx, gy);
+            }
+          }
+        }
+      }
+
+      for (let k = 0; k < candLen; k++) {
+        const cid = pickCandidates[k];
+        const p = pushes[cid];
+        const sx = Math.floor((rx - p.x + halfW) * scale);
+        const sy = Math.floor((rz - p.y + halfR) * scale);
+        if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
+        const idx = (sy * W + sx) << 2;
+        if (drawable[data[idx]] && data[idx + 2] === cid && ry <= tops[data[idx + 1]]) {
+          return buildCell(level, scale, sx, sy);
+        }
+      }
+    }
+    return null;
+  }
+
   function prewarm(renderer, camera) {
-    const samples = [layers[0], layers[2]];
-    const prev = samples.map(l => ({ vis: l.mesh.visible, count: l.mesh.geometry.instanceCount }));
-    samples.forEach(l => {
-      l.mesh.visible = true;
-      if (l.mesh.geometry.instanceCount === 0) l.mesh.geometry.instanceCount = 1;
+    // Compile both box (level 0) and chamfered detail (level 2) shader programs once at startup
+    const samples = [levelInfos[0].slots[0], levelInfos[2].slots[0]];
+    const prev = samples.map(s => ({ vis: s.mesh.visible, count: s.geometry.instanceCount }));
+    samples.forEach(s => {
+      s.mesh.visible = true;
+      if (s.geometry.instanceCount === 0) s.geometry.instanceCount = 1;
     });
     renderer.compile(scene, camera);
-    samples.forEach((l, i) => {
-      l.mesh.visible = prev[i].vis;
-      l.mesh.geometry.instanceCount = prev[i].count;
+    samples.forEach((s, i) => {
+      s.mesh.visible = prev[i].vis;
+      s.geometry.instanceCount = prev[i].count;
     });
   }
 
   return {
     update,
     cellAt,
+    pickRay,
     surfaceAt,
     prewarm,
     countriesById,
     countryIds,
     getPushDirections,
-    get level() { return current ? current.level : 0; },
-    get scale() { return current ? current.scale : 1; },
-    get detail() { return current ? current.detail : false; },
+    get level() { return currentLevel >= 0 ? currentLevel : 0; },
+    get scale() { return currentLevel >= 0 ? levelInfos[currentLevel].scale : 1; },
+    get detail() { return currentLevel >= 0 ? levelInfos[currentLevel].detail : false; },
     get appear() {
-      const l = layers[0].material.userData.local;
+      const l = levelInfos[0].material.userData.local;
       return { time: l.uAppear.value, center: l.uAppearC.value, radius: l.uAppearR.value };
     },
   };
