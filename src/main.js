@@ -9,10 +9,15 @@ import { createTooltip } from './ui/tooltip.js';
 import { createEthnoStore } from './ethno/ethnoStore.js';
 import { hydrateGroup, resolveGroupsAtSignature } from './ethno/ethnoLogic.js';
 import { createEthnoSidebar } from './ui/ethnoSidebar.js';
+import { loadGenomeAtlas, PCA_PLANES } from './genome/genomeStore.js';
+import { createGenomeOverlay } from './genome/genomeOverlay.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
+const smoothstep = THREE.MathUtils.smoothstep;
 const damp = (dt, rate) => 1 - Math.exp(-dt * rate);
+const easeInOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const GENOME_MORPH_SEC = 1.35;
 
 /** Under-damped spring for tactile hover response. */
 function createSpring(stiffness = 235, damping = 14) {
@@ -35,15 +40,30 @@ function createSpring(stiffness = 235, damping = 14) {
 async function start() {
   const isSoftwareGl = detectSoftwareWebGL();
   const mapEl = document.querySelector('#map');
-  const { renderer, canvas, scene, camera, controls, hoverHalo } = createScene(mapEl, isSoftwareGl);
+  const { renderer, canvas, scene, camera, controls, hoverHalo, ocean } = createScene(mapEl, isSoftwareGl);
 
   const t0 = performance.now() * 0.001;
   const nowSec = () => performance.now() * 0.001 - t0;
 
   let terrain = null;
+  let genome = null;
+  let genomeOverlay = null;
+  let regionsById = null;
   let bordersOn = true;
   let selFocusId = 0;
   let hoverCell = null;
+  let hoverGnomadPop = null;
+
+  // Geography-to-Genome 2D Flat PCA Plane state
+  let morphTarget = 0;
+  let morphCurrent = 0;
+  let morphAnim = null;
+  let activePlaneId = 'pc12';
+  const axisXCurrent = PCA_PLANES.pc12.axisX.clone();
+  const axisZCurrent = PCA_PLANES.pc12.axisZ.clone();
+  const axisXTarget = PCA_PLANES.pc12.axisX.clone();
+  const axisZTarget = PCA_PLANES.pc12.axisZ.clone();
+  const tmpFocusVec = new THREE.Vector3();
 
   // Ethno-map state
   const ethnoStore = createEthnoStore();
@@ -103,7 +123,7 @@ async function start() {
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   function triggerModeWave() {
-    if (prefersReducedMotion()) return;
+    if (prefersReducedMotion() || morphCurrent > 0.1) return;
     const z = Math.max(0.25, camera.zoom);
     const halfSpan = Math.hypot((camera.right - camera.left) * 0.5 / z, (camera.top - camera.bottom) * 0.5 / z);
     shared.uModeWave.value.set(controls.target.x, controls.target.z, nowSec(), Math.max(24, halfSpan * 1.15));
@@ -129,6 +149,58 @@ async function start() {
     wake(0.8);
   }
 
+  function setGenomeActive(enabled) {
+    const nextGenome = !!enabled;
+    const prevGenome = morphTarget > 0.5;
+    morphTarget = nextGenome ? 1 : 0;
+    if (prefersReducedMotion()) {
+      morphCurrent = morphTarget;
+      morphAnim = null;
+    } else if (Math.abs(morphTarget - morphCurrent) > 1e-4) {
+      morphAnim = {
+        start: nowSec(),
+        duration: Math.max(0.45, GENOME_MORPH_SEC * Math.abs(morphTarget - morphCurrent)),
+        from: morphCurrent,
+        to: morphTarget,
+      };
+    }
+    hud.setGenomeActive(nextGenome);
+
+    if (nextGenome !== prevGenome) {
+      if (nextGenome) {
+        selFocusId = 0;
+        hoverCell = null;
+        hoverAmt.target = 0;
+        resetFocusUniforms();
+        hud.setSelectedCountry(null);
+      } else {
+        hoverGnomadPop = null;
+        if (genomeOverlay) genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
+        hud.setSelectedCountry(null);
+      }
+      rig.setGenomeMode(nextGenome);
+    }
+    pointerDirty = true;
+    forceRenderNext = true;
+    wake(GENOME_MORPH_SEC + 0.8);
+  }
+
+  function setPcaPlane(planeId) {
+    const spec = PCA_PLANES[planeId];
+    if (!spec) return;
+    activePlaneId = planeId;
+    axisXTarget.copy(spec.axisX);
+    axisZTarget.copy(spec.axisZ);
+    if (prefersReducedMotion()) {
+      axisXCurrent.copy(axisXTarget);
+      axisZCurrent.copy(axisZTarget);
+    }
+    hud.setPlaneUi(planeId);
+    pointerDirty = true;
+    forceRenderNext = true;
+    wake(1.4);
+  }
+
   function resetFocusUniforms() {
     shared.uFocusCountry.value = 0;
     shared.uFocusAmt.value = 0;
@@ -141,6 +213,10 @@ async function start() {
       selFocusId = 0;
       hud.setSelectedCountry(null);
       changed = true;
+    }
+    if (genomeOverlay) {
+      genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
+      hud.setSelectedCountry(null);
     }
     if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
       ethnoFilter = { familyIdx: -1, groupId: 0 };
@@ -196,13 +272,20 @@ async function start() {
 
   function setMapMode(nextMode) {
     if (nextMode === mapMode) return;
+    const prevMode = mapMode;
     mapMode = nextMode;
     selFocusId = 0;
     hud.setSelectedCountry(null);
     resetFocusUniforms();
     ethnoSidebar.setMapMode(mapMode);
-    syncTerrainEthno();
-    triggerModeWave();
+
+    if (mapMode === 'genome') {
+      setGenomeActive(true);
+    } else {
+      if (prevMode === 'genome') setGenomeActive(false);
+      syncTerrainEthno();
+      triggerModeWave();
+    }
     pointerDirty = true;
   }
 
@@ -219,6 +302,7 @@ async function start() {
       if (!ethnoLayer) return;
       const g = hydrateGroup(gid, ethnoLayer.dataset);
       if (!g) return;
+      if (mapMode === 'genome') setMapMode('ethnicity');
       if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
         ethnoFilter = { familyIdx: -1, groupId: 0 };
         ethnoSidebar.setFilter(ethnoFilter);
@@ -234,7 +318,6 @@ async function start() {
       if (Number.isFinite(g.cx) && Number.isFinite(g.cz)) {
         shared.uRipple.value.set(g.cx, g.cz, nowSec(), 1);
         const targetZoom = g.voxels > 25000 ? 2.1 : g.voxels > 4500 ? 3.4 : 5.4;
-        // Offset slightly west so the target centers visually in the canvas area to the right of the drawer
         const drawerShift = innerWidth > 800 ? (145 / innerWidth) * (camera.right * 2 / targetZoom) : 0;
         rig.flyTo(g.cx - drawerShift, g.cz, targetZoom);
       }
@@ -252,6 +335,7 @@ async function start() {
     onReset: resetView,
     onToggleBorders: () => setBordersOn(!bordersOn),
     onClearSelection: clearSelection,
+    onPlaneChange: setPcaPlane,
   });
 
   canvas.addEventListener('webglcontextlost', e => {
@@ -280,12 +364,12 @@ async function start() {
   const toNdc = (e, out = tmpNdc) => out.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 
   function activePlateLiftCells(cid) {
-    if (!cid || cid !== shared.uFocusCountry.value) return 0;
+    if (!cid || cid !== shared.uFocusCountry.value || morphCurrent > 0.05) return 0;
     return shared.uFocusAmt.value * shared.uPlateLift.value * lerp(1.0, 1.28, shared.uLockedAmt.value);
   }
 
   function pick(ndc) {
-    if (!terrain) return null;
+    if (!terrain || morphCurrent > 0.15) return null;
     const { origin, direction } = rig.rayFromNdc(ndc);
     return terrain.pickRay(origin, direction, selFocusId, activePlateLiftCells);
   }
@@ -359,7 +443,24 @@ async function start() {
     wake(0.8);
     if (e.target !== canvas || e.button !== 0) return;
     if (Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 5) return;
-    const cell = pick(toNdc(e, tmpNdc));
+
+    const ndc = toNdc(e, tmpNdc);
+
+    // 2D Genome Plane click: focus on real gnomAD HGDP+1KG population marker
+    if (morphCurrent > 0.35 && genomeOverlay) {
+      const popHit = genomeOverlay.pickPopulation(ndc, camera, morphCurrent, axisXCurrent, axisZCurrent);
+      if (popHit) {
+        genomeOverlay.setSelectedPopulation(popHit.idx, axisXCurrent, axisZCurrent, morphCurrent);
+        rig.flyTo(popHit.pos.x, popHit.pos.z, Math.max(camera.zoom, 2.4));
+      } else {
+        genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
+        hud.setSelectedCountry(null);
+      }
+      wake(1.4);
+      return;
+    }
+
+    const cell = pick(ndc);
     if (mapMode === 'ethnicity') {
       if (cell && cell.focusId) {
         lockFocus(cell);
@@ -386,6 +487,7 @@ async function start() {
     else if (e.key === '0') resetView();
     else if (e.key === '1') setMapMode('ethnicity');
     else if (e.key === '2') setMapMode('terrain');
+    else if (e.key === '3' || e.key === 'g' || e.key === 'G') setMapMode(mapMode === 'genome' ? 'ethnicity' : 'genome');
     else if (e.key === 'b' || e.key === 'B') setBordersOn(!bordersOn);
     else if (e.key === 'Escape') clearSelection();
     else if (e.key.startsWith('Arrow')) wake(1.2);
@@ -415,11 +517,46 @@ async function start() {
     lastFrameSec = time;
     shared.uTime.value = time;
 
+    // Smoothly animate Geography <-> 2D Genome Plane morph & PCA plane axis vectors
+    if (morphAnim) {
+      const rawT = clamp((time - morphAnim.start) / morphAnim.duration, 0, 1);
+      morphCurrent = lerp(morphAnim.from, morphAnim.to, easeInOutCubic(rawT));
+      if (rawT >= 1) {
+        morphCurrent = morphAnim.to;
+        morphAnim = null;
+      }
+    }
+    const morphDiff = Math.abs(morphTarget - morphCurrent);
+    const vec4Diff = (a, b) =>
+      Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z) + Math.abs(a.w - b.w);
+    const axisDiff = vec4Diff(axisXCurrent, axisXTarget) + vec4Diff(axisZCurrent, axisZTarget);
+    if (axisDiff > 1e-4) {
+      const k = damp(dt, 5.2);
+      axisXCurrent.lerp(axisXTarget, k);
+      axisZCurrent.lerp(axisZTarget, k);
+      if (vec4Diff(axisXCurrent, axisXTarget) + vec4Diff(axisZCurrent, axisZTarget) < 6e-4) {
+        axisXCurrent.copy(axisXTarget);
+        axisZCurrent.copy(axisZTarget);
+      }
+    }
+    shared.uGenomeMorph.value = morphCurrent;
+    shared.uGenomeAxisX.value.copy(axisXCurrent);
+    shared.uGenomeAxisZ.value.copy(axisZCurrent);
+
+    // Fade ocean grid smoothly as voxels glide onto the flat 2D genetic plane
+    const oceanAlpha = 1 - smoothstep(morphCurrent, 0.04, 0.52);
+    ocean.material.opacity = oceanAlpha;
+    ocean.material.depthWrite = oceanAlpha > 0.95;
+    ocean.visible = oceanAlpha > 0.005;
+
     const cam = rig.step(dt, time);
     let didRender = false;
     let keepAnimating = false;
 
     if (terrain) {
+      const inGenomeSpace = morphCurrent > 0.005 || morphTarget > 0.005;
+      terrain.setGenomeMorph(inGenomeSpace);
+
       const terrainActive = terrain.update({
         zoom: camera.zoom,
         zoomGoal: rig.zoomGoal,
@@ -429,24 +566,39 @@ async function start() {
         halfX: cam.halfX,
         halfZ: cam.halfZ,
         time,
-        forceBase: cam.inResetFlight,
+        forceBase: cam.inResetFlight || inGenomeSpace,
       });
 
       let cell = hoverCell;
-      if (!pointerInside || cam.inFlight || cam.zoomingFast) {
+      if (morphCurrent > 0.35) {
         cell = null;
-        pointerDirty = false;
-      } else if (!dragStart) {
-        if (
-          pointerDirty ||
-          cam.cameraMoved ||
-          terrainActive ||
-          shared.uFocusAmt.value > 0.01 ||
-          shared.uPushWeightCurr.value > 0.006 ||
-          shared.uPushWeightPrev.value > 0.006
-        ) {
-          cell = pick(pointer);
+        if (!pointerInside || dragStart || cam.inFlight) {
+          hoverGnomadPop = null;
+        } else if (pointerDirty || cam.cameraMoved) {
+          const hit = genomeOverlay
+            ? genomeOverlay.pickPopulation(pointer, camera, morphCurrent, axisXCurrent, axisZCurrent)
+            : null;
+          hoverGnomadPop = hit ? hit.pop : null;
           pointerDirty = false;
+        }
+        canvas.style.cursor = hoverGnomadPop ? 'pointer' : '';
+      } else {
+        hoverGnomadPop = null;
+        if (!pointerInside || cam.inFlight || cam.zoomingFast) {
+          cell = null;
+          pointerDirty = false;
+        } else if (!dragStart) {
+          if (
+            pointerDirty ||
+            cam.cameraMoved ||
+            terrainActive ||
+            shared.uFocusAmt.value > 0.01 ||
+            shared.uPushWeightCurr.value > 0.006 ||
+            shared.uPushWeightPrev.value > 0.006
+          ) {
+            cell = pick(pointer);
+            pointerDirty = false;
+          }
         }
       }
 
@@ -466,11 +618,13 @@ async function start() {
             tmpColor.set(altitudeTintHex(biomes[cell.cover].color, cell.elevation));
           }
         }
-        canvas.style.cursor = cell ? 'pointer' : (selFocusId ? 'zoom-out' : '');
+      }
+      if (morphCurrent <= 0.35) {
+        canvas.style.cursor = hoverCell ? 'pointer' : (selFocusId ? 'zoom-out' : '');
       }
 
-      hoverAmt.target = hoverCell ? 1 : 0;
-      if (hoverCell) {
+      hoverAmt.target = hoverCell && morphCurrent <= 0.15 ? 1 : 0;
+      if (hoverCell && morphCurrent <= 0.15) {
         terrain.samplePush(hoverCell.cx, hoverCell.cz, hoverCell.focusId || 0, tmpPush);
         hoverTarget.set(hoverCell.cx + tmpPush.x, hoverCell.cz + tmpPush.y);
         hoverPos.lerp(hoverTarget, damp(dt, 28));
@@ -478,12 +632,12 @@ async function start() {
       shared.uHover.value.copy(hoverPos);
       shared.uHoverAmt.value = Math.max(0, hoverAmt.step(dt));
 
-      // Unified hover isolation, plate lift, harmonic parting, and click-to-lock for both Terrain and Ethno modes
-      const targetFocusId = selFocusId || (hoverCell?.focusId || 0);
+      // Unified hover isolation, plate lift, harmonic parting, and click-to-lock (paused in 3D Genome Cloud)
+      const targetFocusId = morphCurrent > 0.15 ? 0 : (selFocusId || (hoverCell?.focusId || 0));
       if (targetFocusId > 0) shared.uFocusCountry.value = targetFocusId;
 
       const focusTarget = targetFocusId > 0 ? 1 : 0;
-      const lockedTarget = selFocusId > 0 ? 1 : 0;
+      const lockedTarget = morphCurrent > 0.15 ? 0 : (selFocusId > 0 ? 1 : 0);
       const seamTarget = bordersOn ? 1 : 0;
 
       shared.uFocusAmt.value = lerp(shared.uFocusAmt.value, focusTarget, damp(dt, targetFocusId > 0 ? 11 : 7.5));
@@ -541,7 +695,7 @@ async function start() {
       const pushSettling = terrain.updatePush(dt, targetFocusId, basePush);
 
       const pulse = 0.9 + 0.1 * Math.sin(time * 4.2);
-      hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell;
+      hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell && morphCurrent < 0.15;
       if (hoverHalo.visible) {
         const s = hoverCell.scale;
         const bs = hoverCell.baseScale || s;
@@ -556,11 +710,29 @@ async function start() {
         hoverHalo.material.color.copy(tmpColor);
       }
 
-      hud.updateScale(controls.target.z, terrain.scale);
+      if (genomeOverlay) {
+        genomeOverlay.update({
+          morph: morphCurrent,
+          axisX: axisXCurrent,
+          axisZ: axisZCurrent,
+          planeId: activePlaneId,
+          camera,
+        });
+      }
+
+      hud.updateScale(controls.target.z, terrain.scale, {
+        morph: morphCurrent,
+        planeId: activePlaneId,
+        genomeMeta: genome ? genome.atlas.meta : null,
+      });
+
       tooltip.update({
         cell: hoverCell,
+        gnomadPop: hoverGnomadPop,
+        regionsById,
         countriesById: terrain.countriesById,
         ethnoLayer: mapMode === 'ethnicity' ? ethnoLayer : null,
+        genome,
         pointerPx,
         visible: pointerInside && !dragStart && !cam.inFlight && !cam.zoomingFast,
         dt,
@@ -568,6 +740,9 @@ async function start() {
 
       const settlingModes =
         pushSettling ||
+        cam.tiltSettling ||
+        morphDiff > 1e-4 ||
+        axisDiff > 1e-4 ||
         Math.abs(shared.uBorderSeam.value - seamTarget) > 0.004 ||
         Math.abs(shared.uFocusAmt.value - focusTarget) > 0.005 ||
         Math.abs(shared.uLockedAmt.value - lockedTarget) > 0.005;
@@ -622,12 +797,40 @@ async function start() {
   handleResize();
   rig.setPose();
 
-  const [loadedTerrain, loadedEthno] = await Promise.all([
+  const [loadedTerrain, loadedEthno, loadedGenome] = await Promise.all([
     createTerrain(scene),
     ethnoStore.loadLayer(ethnoLayerId),
+    loadGenomeAtlas(),
   ]);
   terrain = loadedTerrain;
   ethnoLayer = loadedEthno;
+  genome = loadedGenome;
+
+  // Bind real gnomAD HGDP+1KG PCA DataTextures to GPU voxel shaders
+  shared.uPca123.value = genome.pca123Tex;
+  shared.uPca456.value = genome.pca456Tex;
+  regionsById = Object.fromEntries(genome.atlas.regions.map(r => [r.id, r]));
+
+  genomeOverlay = createGenomeOverlay({
+    scene,
+    atlas: genome.atlas,
+    onSelectRegion(region) {
+      genomeOverlay.getRegionPlanePos(region, axisXCurrent, axisZCurrent, tmpFocusVec);
+      rig.flyTo(tmpFocusVec.x, tmpFocusVec.z, 2.1);
+      hud.setSelectedCountry({
+        name: `${region.name} · ${region.n.toLocaleString()} genomes`,
+        hexColor: region.color,
+      });
+      wake(1.6);
+    },
+    onSelectPopulation(pop) {
+      hud.setSelectedCountry({
+        name: `${pop.id} · ${pop.region} (n=${pop.n})`,
+        hexColor: pop.color,
+      });
+      wake(1.2);
+    },
+  });
 
   ethnoSidebar.setMapMode(mapMode);
   ethnoSidebar.setActiveLayer(ethnoLayerId, ethnoLayer.dataset);

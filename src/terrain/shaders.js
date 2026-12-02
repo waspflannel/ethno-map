@@ -21,6 +21,14 @@ function createPushDataTexture() {
   return tex;
 }
 
+function createDummyGenomeTexture() {
+  const data = new Uint8Array([128, 128, 128, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export const shared = {
   uTime: { value: 0 },
   uWorldW: { value: width },
@@ -46,6 +54,12 @@ export const shared = {
   uPushWeightCurr: { value: 0 },
   uEthnoMode: { value: 0 },
   uModeWave: { value: new THREE.Vector4(0, 0, -100, 120) },
+  // Geography-to-Genome 2D Flat PCA Plane Morph uniforms (gnomAD HGDP+1KG v3.1.2)
+  uGenomeMorph: { value: 0 },
+  uGenomeAxisX: { value: new THREE.Vector4(1, 0, 0, 0) },
+  uGenomeAxisZ: { value: new THREE.Vector4(0, 1, 0, 0) },
+  uPca123: { value: createDummyGenomeTexture() },
+  uPca456: { value: createDummyGenomeTexture() },
 };
 
 const VERT_HEAD = /* glsl */`
@@ -58,9 +72,10 @@ uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
 uniform float uBorderSeam, uHalfSize, uDetail, uEthnoMode;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
 uniform float uPushPrevId, uPushCurrId, uPushWeightPrev, uPushWeightCurr;
+uniform float uGenomeMorph;
 uniform vec2 uHover, uAppearC, uTransCenter, uFocusCenter;
-uniform sampler2D uPushPrev, uPushCurr;
-uniform vec4 uRipple, uModeWave;
+uniform sampler2D uPushPrev, uPushCurr, uPca123, uPca456;
+uniform vec4 uRipple, uModeWave, uGenomeAxisX, uGenomeAxisZ;
 varying vec3 vTint;
 varying float vCountryId;
 varying float vGlow;
@@ -71,10 +86,17 @@ varying float vDistFromTop;
 varying float vElevNorm;
 varying float vSouthPerim;
 varying float vOverlap;
+varying float vGenConf;
 varying vec2 vLocalXZ;
 varying vec2 vWorldXZ;
 varying vec3 vLocalNormal;
 varying vec4 vLandEdges;
+
+vec3 hash32(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yxz + 33.33);
+  return fract((p3.xxy + p3.yzz) * p3.zyx) * 2.0 - 1.0;
+}
 
 vec4 unpackMask4(float m) {
   float f = floor(m + 0.5);
@@ -94,7 +116,9 @@ vec2 wrapDeltaXZ(vec2 a, vec2 b) {
 
 const VERT_BODY = /* glsl */`
 vec3 transformed = position;
-float extra = aInst.z;
+float gMorph = clamp(uGenomeMorph, 0.0, 1.0);
+float mEaseGlobal = gMorph * gMorph * (3.0 - 2.0 * gMorph);
+float extra = aInst.z * (1.0 - mEaseGlobal);
 float cellSize = aInst.w;
 float upper = step(0.41, position.y);
 transformed.y += extra * upper;
@@ -106,9 +130,14 @@ vHeightFrac = smoothstep(0.0, 0.82 + extra, transformed.y);
 vDistFromTop = max(0.0, (0.82 + extra) - transformed.y);
 vElevNorm = clamp(extra / mix(5.2, 3.2, uDetail), 0.0, 1.0);
 float elevLift = smoothstep(0.0, 7.5, extra) * 0.10;
-vAO = mix(0.56, 0.96, vHeightFrac) * mix(0.73, 1.07 + elevLift, vTopFace);
+vAO = mix(
+  mix(0.56, 0.96, vHeightFrac) * mix(0.73, 1.07 + elevLift, vTopFace),
+  mix(0.76, 1.08, vTopFace),
+  mEaseGlobal
+);
 vTint = aColor;
 vCountryId = aBorder.x;
+vGenConf = 1.0;
 
 vec4 landEdges = unpackMask4(aBorder.y);
 vLandEdges = landEdges;
@@ -118,9 +147,10 @@ float hasBorder = mod(borderBits, 2.0);
 vOverlap = step(1.5, borderBits);
 
 // Tectonic seam padding: asymmetrically retract faces touching a foreign country or ethnic zone
-if (uBorderSeam > 0.001 && hasBorder > 0.5) {
-  float singleTrim = mix(0.26, 0.23, uDetail) * uBorderSeam;
-  float dualTrim = mix(0.18, 0.16, uDetail) * uBorderSeam;
+float effBorderSeam = uBorderSeam * (1.0 - mEaseGlobal);
+if (effBorderSeam > 0.001 && hasBorder > 0.5) {
+  float singleTrim = mix(0.26, 0.23, uDetail) * effBorderSeam;
+  float dualTrim = mix(0.18, 0.16, uDetail) * effBorderSeam;
   float tX = mix(singleTrim, dualTrim, landEdges.x * landEdges.y);
   float tZ = mix(singleTrim, dualTrim, landEdges.z * landEdges.w);
   float trimW = landEdges.x * tX;
@@ -224,16 +254,57 @@ if (uTransMode != 0.0) {
   }
 }
 
-float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.24) * uHoverAmt;
-transformed.xz *= (1.0 + hoverExpand) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ * cellSize;
-transformed.y = (transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY) * uCell;
-transformed.xz += displacedXZ;
+float hoverExpand = (hero * uHoverScale + collar * uHoverScale * 0.24) * uHoverAmt * (1.0 - mEaseGlobal);
+vec3 flatHash = hash32(aInst.xy * 1.37 + vec2(17.3, 9.1));
+// Low-profile deterministic micro-height layering (strictly < 0.6 world units) eliminates z-fighting
+// while staying well below the foreground gnomAD population pins
+float flatTileScaleY = 0.22 + (flatHash.y * 0.5 + 0.5) * 0.30;
+float tileScaleXZ = mix(1.0, 0.58, mEaseGlobal);
+transformed.xz *= (1.0 + hoverExpand) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * transScaleXZ * cellSize * tileScaleXZ;
+transformed.y = (transformed.y * mix(otherCompress, flatTileScaleY, mEaseGlobal) * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY * (1.0 - mEaseGlobal)) * uCell;
+transformed.xz += mix(displacedXZ, aInst.xy, mEaseGlobal);
 
-vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer + modePulse * 0.26;
+// Geography-to-Genome 2D Flat PCA Plane Morph (gnomAD HGDP+1KG v3.1.2 real PCA)
+if (gMorph > 0.0005) {
+  vec2 genomeUv = vec2(fract((aInst.x + uWorldW * 0.5) / uWorldW), clamp((aInst.y + uWorldH * 0.5) / uWorldH, 0.0, 1.0));
+  vec4 p123 = texture2D(uPca123, genomeUv);
+  vec4 p456 = texture2D(uPca456, genomeUv);
+  vGenConf = p123.a;
+
+  vec3 norm123 = p123.rgb * 2.0 - 1.0;
+  float norm5 = p456.g * 2.0 - 1.0;
+
+  // Monotonic edge expansion matching src/genome/genomeStore.js bit-for-bit
+  float w0 = sign(norm123.r) * pow(max(abs(norm123.r), 1e-5), 2.2);
+  float w1 = pow(clamp(p123.g, 0.0, 1.0), 0.72) * 2.0 - 1.0;
+  float w2 = pow(clamp(p123.b, 0.0, 1.0), 1.32) * 2.0 - 1.0;
+  vec4 pcs = vec4(w0, w1, w2, norm5);
+
+  // Spacious 480x320 flat 2D PCA plane XZ coordinates
+  vec2 genXZ = vec2(
+    dot(pcs, uGenomeAxisX) * 240.0,
+    dot(pcs, uGenomeAxisZ) * 160.0
+  );
+
+  // Tight, readable 2D dispersion scaled by real within-population PCA spread
+  float spreadScale = mix(1.8, 5.2, p456.a);
+  genXZ += flatHash.xz * vec2(spreadScale * 1.15, spreadScale * 0.95);
+
+  // Smooth organic wave stagger + gentle mid-flight hop landing cleanly on y = 0
+  float geoDistNorm = clamp(length(aInst.xy) / 215.0, 0.0, 1.0);
+  float mLocal = clamp((gMorph * 1.18 - geoDistNorm * 0.18), 0.0, 1.0);
+  float mEase = mLocal * mLocal * (3.0 - 2.0 * mLocal);
+  float hopLift = sin(mEase * 3.14159265) * (9.0 + 7.0 * geoDistNorm);
+
+  transformed.xz += (genXZ - aInst.xy) * mEase;
+  transformed.y += hopLift;
+}
+
+vGlow = ((hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer + modePulse * 0.26) * (1.0 - mEaseGlobal);
 `;
 
 const FRAG_HEAD = /* glsl */`
-uniform float uTime, uWorldW, uBorderSeam, uDetail, uEthnoMode;
+uniform float uTime, uWorldW, uBorderSeam, uDetail, uEthnoMode, uGenomeMorph;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt;
 uniform vec2 uFocusCenter;
 varying vec3 vTint;
@@ -246,6 +317,7 @@ varying float vDistFromTop;
 varying float vElevNorm;
 varying float vSouthPerim;
 varying float vOverlap;
+varying float vGenConf;
 varying vec2 vLocalXZ;
 varying vec2 vWorldXZ;
 varying vec3 vLocalNormal;
@@ -293,7 +365,8 @@ if (focusWeight > 0.002) {
 }
 
 // Elevation-adaptive top-face obsidian ink seam + chamfer shadow along international frontiers
-if (uBorderSeam > 0.002) {
+float fragBorderSeam = uBorderSeam * (1.0 - smoothstep(0.02, 0.35, uGenomeMorph));
+if (fragBorderSeam > 0.002) {
   float highMask = smoothstep(0.08, 0.45, vElevNorm);
   float topMask = smoothstep(0.35, 0.82, vTopFace);
   float inkW = mix(mix(0.24, 0.46, highMask), mix(0.16, 0.30, highMask), uDetail);
@@ -314,7 +387,7 @@ if (uBorderSeam > 0.002) {
     max(vLandEdges.z * smoothstep(0.45, 0.90, -vLocalNormal.z),
         vLandEdges.w * smoothstep(0.45, 0.90,  vLocalNormal.z))
   );
-  float seamMask = (1.0 - min(1.0, focusWeight * perimRim * 1.4)) * uBorderSeam;
+  float seamMask = (1.0 - min(1.0, focusWeight * perimRim * 1.4)) * fragBorderSeam;
   vec3 obsidianInk = vec3(0.012, 0.005, 0.022);
   tint = mix(tint, obsidianInk, mix(0.26, 0.92, highMask) * landTop * seamMask);
   tint *= 1.0 - landWall * mix(0.26, 0.42, highMask) * seamMask;
@@ -322,15 +395,23 @@ if (uBorderSeam > 0.002) {
 }
 
 // Subtle diagonal cartographic micro-hatch on multilingual / multi-group overlap zones
-if (uEthnoMode > 0.5 && vOverlap > 0.5 && vTopFace > 0.45) {
+if (uEthnoMode > 0.5 && vOverlap > 0.5 && vTopFace > 0.45 && uGenomeMorph < 0.35) {
   float stripe = smoothstep(0.15, 0.55, sin((vLocalXZ.x + vLocalXZ.y) * 9.42478));
-  tint *= mix(0.90, 1.11, stripe * vTopFace);
+  tint *= mix(0.90, 1.11, stripe * vTopFace * (1.0 - uGenomeMorph * 2.5));
+}
+
+// Recede morphed voxel field gently into a refined cartographic mosaic substrate
+// so foreground gnomAD reference pins and labels stand out cleanly
+if (uGenomeMorph > 0.02) {
+  float gm = smoothstep(0.02, 0.75, uGenomeMorph);
+  float confBoost = mix(0.36, 0.66, smoothstep(0.08, 0.82, vGenConf));
+  tint *= mix(1.0, confBoost, gm);
 }
 
 if (vGlow > 0.002) {
   tint *= 1.0 + min(vGlow, 1.1) * mix(0.07, 0.14, vTopFace);
 }
-if (perimRim > 0.002 && focusWeight > 0.002) {
+if (perimRim > 0.002 && focusWeight > 0.002 && uGenomeMorph < 0.25) {
   vec3 warmRim = mix(vec3(0.95, 0.58, 0.24), vec3(1.0, 0.76, 0.42), flowWave);
   tint = mix(tint, warmRim, perimRim * focusWeight * mix(0.24, 0.34, uLockedAmt));
 }
@@ -344,7 +425,11 @@ if (vGlow > 0.002) {
   vec3 glowCol = vTint * mix(0.09, 0.18, vTopFace);
   totalEmissiveRadiance += glowCol * min(vGlow, 1.10);
 }
-if (focusWeight > 0.002) {
+if (uGenomeMorph > 0.04) {
+  float gmEm = smoothstep(0.04, 0.85, uGenomeMorph);
+  totalEmissiveRadiance += vTint * mix(0.02, 0.08, smoothstep(0.15, 0.85, vGenConf)) * gmEm;
+}
+if (focusWeight > 0.002 && uGenomeMorph < 0.25) {
   vec3 auraTint = mix(vec3(1.0, 0.72, 0.38), vec3(1.0, 0.60, 0.20), uLockedAmt);
   totalEmissiveRadiance += mix(vTint, auraTint, 0.45) * surfaceSheen * focusWeight;
   if (perimRim > 0.002) {
@@ -383,7 +468,7 @@ export function createVoxelMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v20' : 'voxel-phong-simple-v20');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v23-genome2d' : 'voxel-phong-simple-v23-genome2d');
   material.userData.local = local;
   return material;
 }

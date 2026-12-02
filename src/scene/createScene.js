@@ -99,7 +99,7 @@ export function createScene(mapEl, isSoftwareGl) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0b0612');
 
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000);
   const controls = new MapControls(camera, canvas);
   controls.enableRotate = false;
   controls.enableDamping = !isSoftwareGl;
@@ -118,9 +118,15 @@ export function createScene(mapEl, isSoftwareGl) {
   rim.position.set(7.5, 3.5, -5.5);
   scene.add(rim);
 
+  const oceanMat = new THREE.MeshBasicMaterial({
+    map: createOceanTexture(renderer.capabilities.getMaxAnisotropy()),
+    transparent: true,
+    opacity: 1,
+    depthWrite: true,
+  });
   const ocean = new THREE.Mesh(
     new THREE.PlaneGeometry(width * 6, rows * 4).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: createOceanTexture(renderer.capabilities.getMaxAnisotropy()) }),
+    oceanMat,
   );
   ocean.position.y = -0.02;
   scene.add(ocean);
@@ -140,5 +146,5 @@ export function createScene(mapEl, isSoftwareGl) {
   hoverHalo.visible = false;
   scene.add(hoverHalo);
 
-  return { renderer, canvas, scene, camera, controls, hoverHalo };
+  return { renderer, canvas, scene, camera, controls, hoverHalo, ocean };
 }

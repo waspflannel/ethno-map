@@ -516,6 +516,7 @@ export async function createTerrain(scene) {
 
   let lastViewCenterX = 0;
   let lastViewHalfX = width * 0.5;
+  let genomeMorphActive = false;
 
   function updateStaticTwins(centerX, halfX) {
     const info = levelInfos[0];
@@ -525,7 +526,20 @@ export async function createTerrain(scene) {
     const pad = width * 0.5 + 8;
     for (let i = 0; i < info.twinMeshes.length; i++) {
       const twin = info.twinMeshes[i];
-      twin.mesh.visible = vis && twin.offsetX + pad >= minX && twin.offsetX - pad <= maxX;
+      if (genomeMorphActive) {
+        twin.mesh.visible = vis && twin.offsetX === 0;
+      } else {
+        twin.mesh.visible = vis && twin.offsetX + pad >= minX && twin.offsetX - pad <= maxX;
+      }
+    }
+  }
+
+  function setGenomeMorph(active) {
+    const next = !!active;
+    if (next === genomeMorphActive) return;
+    genomeMorphActive = next;
+    if (levelInfos[0].staticVisible) {
+      updateStaticTwins(lastViewCenterX, lastViewHalfX);
     }
   }
 
@@ -1013,6 +1027,7 @@ export async function createTerrain(scene) {
     pickRay,
     prewarm,
     setEthnoState,
+    setGenomeMorph,
     countriesById,
     updatePush: partingField.update,
     samplePush: partingField.sample,

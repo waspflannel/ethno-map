@@ -11,12 +11,47 @@ export function createTooltip() {
   const ethnoMetaRowEl = el.querySelector('[data-ethno-meta-row]');
   const ethnoMetaEl = el.querySelector('[data-ethno-meta]');
   const popRowEl = el.querySelector('[data-pop-row]');
+  const popLabelEl = el.querySelector('[data-pop-label]');
   const popEl = el.querySelector('[data-pop]');
+  const genomeRowEl = el.querySelector('[data-genome-row]');
+  const genomeLabelEl = el.querySelector('[data-genome-label]');
+  const genomeValEl = el.querySelector('[data-genome-val]');
+  const elevRowEl = el.querySelector('[data-elev-row]');
+  const elevLabelEl = el.querySelector('[data-elev-label]');
   const elevEl = el.querySelector('[data-elev]');
 
   const state = { x: 0, y: 0, w: 224, h: 80, shown: false, placed: false, key: '', sizeDirty: true };
 
-  function fill(cell, countriesById, ethnoLayer) {
+  function fillGnomadPop(pop, regionsById) {
+    const reg = regionsById?.[pop.region];
+    countryRowEl.hidden = false;
+    countryRowEl.style.setProperty('--country-swatch', pop.color);
+    countryNameEl.textContent = reg ? reg.name : pop.region;
+
+    el.style.setProperty('--swatch', pop.color);
+    nameEl.textContent = pop.id;
+
+    const meta = [pop.project, `n = ${pop.n.toLocaleString()} QC-pass`];
+    if (pop.studyRegion) meta.push(pop.studyRegion);
+    if (pop.diaspora) meta.push('Diaspora cohort');
+    ethnoMetaEl.textContent = meta.join(' · ');
+    ethnoMetaRowEl.hidden = false;
+
+    popLabelEl.textContent = 'PCA (1, 2, 3)';
+    popEl.textContent = `${pop.pc[0].toFixed(3)}, ${pop.pc[1].toFixed(3)}, ${pop.pc[2].toFixed(3)}`;
+    popRowEl.hidden = false;
+
+    genomeLabelEl.textContent = 'PC5 · Spread';
+    genomeValEl.textContent = `${pop.pc[4].toFixed(3)} · σ ${pop.spread.toFixed(3)}`;
+    genomeRowEl.hidden = false;
+
+    elevLabelEl.textContent = 'Sample Origin';
+    elevEl.textContent = `${pop.lat.toFixed(1)}°, ${pop.lon.toFixed(1)}°`;
+    elevRowEl.hidden = false;
+    state.sizeDirty = true;
+  }
+
+  function fillCell(cell, countriesById, ethnoLayer, genome) {
     const country = cell.countryId ? countriesById[cell.countryId] : null;
     if (country) {
       countryRowEl.hidden = false;
@@ -26,8 +61,10 @@ export function createTooltip() {
       countryRowEl.hidden = true;
     }
 
+    elevLabelEl.textContent = 'Elevation';
     const band = elevationBandFor(cell.elevation);
     elevEl.textContent = `${fmtElevation(cell.elevation)} · ${band.name}`;
+    elevRowEl.hidden = false;
 
     if (ethnoLayer) {
       const { sigId } = ethnoLayer.sampleAt(cell.lvl, cell.gx, cell.gy);
@@ -46,6 +83,7 @@ export function createTooltip() {
         ethnoMetaRowEl.hidden = false;
 
         if (primary.population > 0) {
+          popLabelEl.textContent = 'Est. Pop. (2026)';
           popEl.textContent = formatPopulation(primary.population, true);
           popRowEl.hidden = false;
         } else {
@@ -68,15 +106,35 @@ export function createTooltip() {
       popEl.textContent = '';
       popRowEl.hidden = true;
     }
+
+    if (genome) {
+      const sample = genome.sampleAtWorldXZ(cell.cx, cell.cz);
+      if (sample?.nearest) {
+        genomeLabelEl.textContent = 'Nearest gnomAD';
+        genomeValEl.textContent = `${sample.nearest.id} (${sample.nearest.region})`;
+        genomeRowEl.hidden = false;
+      } else {
+        genomeRowEl.hidden = true;
+      }
+    } else {
+      genomeRowEl.hidden = true;
+    }
+
     state.sizeDirty = true;
   }
 
-  function update({ cell, countriesById, ethnoLayer, pointerPx, visible, dt }) {
-    const show = !!cell && visible;
-    const key = show ? `${cell.key}:${ethnoLayer ? ethnoLayer.id : 'terrain'}` : '';
+  function update({ cell, gnomadPop, regionsById, countriesById, ethnoLayer, genome, pointerPx, visible, dt }) {
+    const show = visible && !!(gnomadPop || cell);
+    let key = '';
+    if (show) {
+      if (gnomadPop) key = `pop:${gnomadPop.id}`;
+      else key = `${cell.key}:${ethnoLayer ? ethnoLayer.id : 'terrain'}`;
+    }
+
     if (show && key !== state.key) {
       state.key = key;
-      fill(cell, countriesById, ethnoLayer);
+      if (gnomadPop) fillGnomadPop(gnomadPop, regionsById);
+      else fillCell(cell, countriesById, ethnoLayer, genome);
     }
     if (show !== state.shown) {
       state.shown = show;

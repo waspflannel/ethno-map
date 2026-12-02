@@ -43,6 +43,7 @@ export function createEthnoSidebar({
 }) {
   const ethnoBtn = document.querySelector('#mode-ethnicity');
   const terrainBtn = document.querySelector('#mode-terrain');
+  const genomeBtn = document.querySelector('#mode-genome');
   const railIndicator = document.querySelector('#rail-indicator');
   const railDrawerSlot = document.querySelector('#rail-drawer-slot');
   const drawerToggleBtn = document.querySelector('#toggle-ethno-drawer');
@@ -90,7 +91,10 @@ export function createEthnoSidebar({
 
   function updateRailIndicator() {
     if (!railIndicator) return;
-    const targetBtn = currentMode === 'ethnicity' ? ethnoBtn : terrainBtn;
+    const targetBtn =
+      currentMode === 'ethnicity' ? ethnoBtn :
+      currentMode === 'genome' ? genomeBtn :
+      terrainBtn;
     if (!targetBtn) return;
     const y = Math.max(0, targetBtn.offsetTop - 6);
     railIndicator.style.setProperty('--rail-y', `${y}px`);
@@ -154,6 +158,14 @@ export function createEthnoSidebar({
       onMapModeChange('terrain');
     }
   });
+
+  if (genomeBtn) {
+    genomeBtn.addEventListener('click', () => {
+      if (currentMode !== 'genome') {
+        onMapModeChange('genome');
+      }
+    });
+  }
 
   drawerToggleBtn.addEventListener('click', () => setDrawerOpen(!drawerOpen));
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
@@ -282,10 +294,16 @@ export function createEthnoSidebar({
   function setMapMode(mode) {
     currentMode = mode;
     const isEthno = mode === 'ethnicity';
+    const isTerrain = mode === 'terrain';
+    const isGenome = mode === 'genome';
     ethnoBtn.classList.toggle('active', isEthno);
     ethnoBtn.setAttribute('aria-pressed', String(isEthno));
-    terrainBtn.classList.toggle('active', !isEthno);
-    terrainBtn.setAttribute('aria-pressed', String(!isEthno));
+    terrainBtn.classList.toggle('active', isTerrain);
+    terrainBtn.setAttribute('aria-pressed', String(isTerrain));
+    if (genomeBtn) {
+      genomeBtn.classList.toggle('active', isGenome);
+      genomeBtn.setAttribute('aria-pressed', String(isGenome));
+    }
     setOpenState(railDrawerSlot, isEthno);
     document.body.dataset.mapMode = mode;
     updateRailIndicator();

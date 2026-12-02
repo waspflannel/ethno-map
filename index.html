@@ -15,6 +15,7 @@
 </head>
 <body data-map-mode="ethnicity">
   <main id="map" aria-label="Interactive 3D voxel world map"></main>
+  <div id="genome-labels" class="genome-labels" aria-label="Genetic cluster labels"></div>
   <div class="vignette" aria-hidden="true"></div>
 
   <!-- Left vertical sidebar rail: Map Type Toggle (1st: Ethnicity, 2nd: Terrain) -->
@@ -49,6 +50,22 @@
         <path d="M7.2 11.2L9.4 12.6L11.4 11"/>
       </svg>
       <span class="rail-label">Terrain</span>
+    </button>
+    <button
+      id="mode-genome"
+      class="rail-btn"
+      type="button"
+      aria-label="Genome map"
+      aria-pressed="false"
+      title="Genome map (3)"
+    >
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 3.5c0 4.2 10 4.2 10 8.5s-10 4.3-10 8.5"/>
+        <path d="M17 3.5c0 4.2-10 4.2-10 8.5s10 4.3 10 8.5"/>
+        <path d="M8.5 7.2h7"/>
+        <path d="M8.5 16.8h7"/>
+      </svg>
+      <span class="rail-label">Genome</span>
     </button>
     <div id="rail-drawer-slot" class="rail-drawer-slot is-open">
       <div class="rail-drawer-slot-inner">
@@ -130,28 +147,34 @@
     </section>
 
     <footer class="ethno-footer">
-      <span>IMB (2026) · ETH Zurich GeoEPR 2023 · Glottolog v5.4 (Nov 2026) · Glottography.</span>
-      <span>Native Land Digital (non-official, non-legal boundaries).</span>
+      <span>IMB (2026) · GeoEPR 2023 · Glottolog v5.4 · Native Land Digital.</span>
+      <span>gnomAD HGDP+1KG v3.1.2 (4,119 QC-pass genomes · 78 populations).</span>
     </footer>
   </aside>
 
   <div id="top-hud" class="ui-chrome">
-    <div id="scale-bar" class="panel" aria-label="Voxel scale">
+    <div id="scale-bar" class="panel" aria-label="Atlas readout">
       <span id="voxel-scale"></span>
     </div>
     <div id="country-chip" class="panel" aria-hidden="true" inert>
       <span class="country-dot"></span>
       <span id="country-chip-name"></span>
       <span class="country-locked-meta" aria-hidden="true">· Locked</span>
-      <button id="country-clear" type="button" aria-label="Unlock country" title="Unlock country (Esc or click away)">×</button>
+      <button id="country-clear" type="button" aria-label="Unlock selection" title="Unlock selection (Esc or click away)">×</button>
     </div>
   </div>
 
-  <nav class="panel controls-nav ui-chrome" aria-label="Map controls">
-    <button id="plus" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
-    <button id="minus" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
-    <button id="reset" type="button" aria-label="Reset view" title="Reset view (0)">⌂</button>
-    <span class="nav-sep" aria-hidden="true"></span>
+  <nav class="panel controls-nav ui-chrome" aria-label="Map and genome controls">
+    <div id="genome-cloud-tools" class="genome-cloud-tools" aria-hidden="true" inert>
+      <div class="genome-seg" role="group" aria-label="2D PCA plane">
+        <button class="genome-seg-btn active" type="button" data-pca-plane="pc12" aria-pressed="true" title="PC1 × PC2 (Global Out-of-Africa &amp; Eurasia–East Asia)">PC1×2</button>
+        <button class="genome-seg-btn" type="button" data-pca-plane="pc13" aria-pressed="false" title="PC1 × PC3 (Separates Americas from East Asia)">PC1×3</button>
+        <button class="genome-seg-btn" type="button" data-pca-plane="pc23" aria-pressed="false" title="PC2 × PC3 (Eurasia, Oceania, East Asia &amp; Americas)">PC2×3</button>
+        <button class="genome-seg-btn" type="button" data-pca-plane="pc25" aria-pressed="false" title="PC2 × PC5 (Separates Central/South Asia &amp; Oceania)">PC2×5</button>
+      </div>
+      <span class="nav-sep" aria-hidden="true"></span>
+    </div>
+
     <button id="toggle-borders" class="nav-toggle active" type="button" aria-pressed="true" title="Toggle border seams (B)">
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
         <path d="M2 3.5h4.2v9H2zM9.8 3.5H14v9H9.8z"/>
@@ -159,14 +182,19 @@
       </svg>
       <span>Borders</span>
     </button>
+    <span id="borders-sep" class="nav-sep" aria-hidden="true"></span>
+    <button id="plus" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <button id="minus" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button id="reset" type="button" aria-label="Reset view" title="Reset view (0)">⌂</button>
   </nav>
 
   <div id="tooltip" class="panel card" role="tooltip">
     <div class="row country-row" data-country-row><span class="country-dot"></span><strong data-country></strong></div>
     <div class="row head"><span class="sw"></span><span class="biome-label" data-name></span></div>
     <div class="row ethno-meta-row" data-ethno-meta-row hidden><span data-ethno-meta></span></div>
-    <div class="row" data-pop-row hidden><span>Est. Pop. (2026)</span><b data-pop></b></div>
-    <div class="row"><span>Elevation</span><b data-elev></b></div>
+    <div class="row" data-pop-row hidden><span data-pop-label>Est. Pop. (2026)</span><b data-pop></b></div>
+    <div class="row" data-genome-row hidden><span data-genome-label>gnomAD Ref</span><b data-genome-val></b></div>
+    <div class="row" data-elev-row><span data-elev-label>Elevation</span><b data-elev></b></div>
   </div>
 
   <div id="status" role="status"><div class="spinner"></div><span>Loading atlas…</span></div>

@@ -1,0 +1,230 @@
+﻿Deep-Time Temporal Scrubber
+Technical Architecture & Implementation Specification — Ethno-Map 3D Voxel Engine
+1. Feature Overview
+The Deep-Time Temporal Scrubber transforms the static Ethno-Map 3D voxel engine into an interactive spatiotemporal visualization framework. By integrating ancient genomic datasets with physical voxel terrain, the system allows users to scrub across historical epochs to analyze genetic population dynamics, migrations, and admixture events in real time.
+1.1 Core Objectives
+* Spatiotemporal Dynamic Mapping: Convert static heightmap/texture voxel structures into time-aware datasets spanning from ~50,000 BCE (with a high-density initial focal slice at 10,000 BCE) through the Present Day.
+* Interactive Timeline Experience: Enable smooth 60 FPS visual transitions across major human demography events, rendering population boundaries and genetic gradients directly onto physical terrain features.
+* Macro-Migration Tracking: Provide visual continuous rendering for primary historical migrations, including:
+   * Anatolian Neolithic Farmers (ANF): Expansion into Western & Central Europe (~7,000–5,000 BCE).
+   * Yamnaya Steppe Pastoralists: Early Bronze Age expansions across Eurasia (~3,300–2,600 BCE).
+   * Bantu Expansion: Sub-Saharan demographic translocations (~1,000 BCE–500 CE).
+   * Austronesian Maritime Voyages: Island-hopping settlement across the Indo-Pacific (~3,000 BCE–1,000 CE).
+
+
+________________
+
+
+2. Data Architecture & Indexing
+The temporal engine relies on a multi-tiered data pipeline combining archaeogenetic sample points, modern genomic baseline controls, and spatial-temporal rasterization techniques integrated into the existing Level of Detail (LOD) image pyramid.
+
+
+                    ┌─────────────────────────────────────────┐
+                    │ Allen Ancient DNA Resource (AADR)      │
+                    │   - Radiocarbon Date (BP/BCE)           │
+                    │   - Coordinates (Lat / Long)            │
+                    │   - PCA / G25 / SNP Vector Data         │
+                    └──────────────────┬──────────────────────┘
+                                       │
+                                       ▼
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ Preprocessing & Spatial Interpolation Pipeline (scripts/asia.py)          │
+ │   1. Temporal Binning into Defined Epoch Buckets                          │
+ │   2. Spatial-Temporal Gaussian Kernel Density Estimation                  │
+ │   3. Rasterization onto Multi-Resolution Voxel LOD Pyramids                │
+ └───────────────────────────────────┬───────────────────────────────────────┘
+                                     │
+                                     ▼
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ Stratigraphic Voxel Core Stack                                            │
+ │   ┌───────────────────────────────────────────────────────────────────┐   │
+ │   │ Top (Surface): Modern Reference Baseline (HGDP / 1000G / G25)     │   │
+ │   ├───────────────────────────────────────────────────────────────────┤   │
+ │   │ Middle (Sub-Surface): Iron Age / Bronze Age / Neolithic Layers   │   │
+ │   ├───────────────────────────────────────────────────────────────────┤   │
+ │   │ Base (Bedrock): Upper Palaeolithic / Mesolithic Ancestry Arrays   │   │
+ │   └───────────────────────────────────────────────────────────────────┘   │
+ └───────────────────────────────────────────────────────────────────────────┘
+2.1 Primary Datasets
+* Ancient Reference Layer: Allen Ancient DNA Resource (AADR) (Reich Lab). Supplies radiocarbon-dated ancient DNA (aDNA) samples containing precise spatial coordinates ($\text{Lat}, \text{Long}$), estimated temporal bounds ($\text{BP}/\text{BCE}$), and projected genetic coordinates (PCA, Global25, and raw/imputed SNP array matrices).
+* Modern Control Layer: Human Genome Diversity Project (HGDP), 1000 Genomes Project, and Global25 Modern reference sets to anchor the $T_0$ (Present Day) timeline endpoint.
+2.2 Time-Slice Epoch Binning
+Samples are indexed into discrete, temporally bound epoch structures. The pipeline aggregates sparse point samples into continuous spatial grids per epoch using a 3D Gaussian kernel.
+
+
+Epoch Identifier
+	Temporal Range
+	Key Ancestry Components
+	Target Resolution
+	Palaeolithic
+	$> 10,000\text{ BCE}$
+	Western Hunter-Gatherer (WHG), Ancient North Eurasian (ANE)
+	LOD Tier 2
+	Mesolithic
+	$10,000 - 7,000\text{ BCE}$
+	Caucasus Hunter-Gatherer (CHG), Eastern Hunter-Gatherer (EHG)
+	LOD Tier 3
+	Neolithic
+	$7,000 - 3,300\text{ BCE}$
+	Anatolian Farmer (ANF), Early European Farmer (EEF)
+	LOD Tier 4
+	Chalcolithic
+	$3,300 - 2,500\text{ BCE}$
+	Iran Chalcolithic, Early Steppe Ancestry
+	LOD Tier 4
+	Bronze Age
+	$2,500 - 1,200\text{ BCE}$
+	Yamnaya Pastoralist, Corded Ware / Bell Beaker Clusters
+	LOD Tier 4
+	Iron Age
+	$1,200 - 500\text{ BCE}$
+	Scythian, Classic Antiquity Profiles
+	LOD Tier 3
+	Medieval
+	$500\text{ BCE} - 1500\text{ CE}$
+	Turkic Migration Vectors, Slavic Expansion Clusters
+	LOD Tier 3
+	Modern
+	$1500\text{ CE} - \text{Present}$
+	Contemporary Regional Reference Populations
+	LOD Tier 4
+	2.3 Stratigraphic Voxel Columns
+To expose temporal depth within the physical map terrain, selecting a voxel initiates a vertical raycast query that extracts the localized column's historical composition.
+
+
+* Geological Core Metaphor: The surface height map dynamically displaces downwards, revealing stacked, color-coded internal volumetric sub-voxels representing ancestral layers over time.
+* Stack Order: Lower strata hold ancient baselines (e.g., Hunter-Gatherer substrates), progressing vertically up to modern admixed populations at the surface.
+
+
+________________
+
+
+3. UI & Interaction Design
+The user interface integrates high-density genetic data overlay controls with continuous animation capabilities without obstructing terrain rendering.
+3.1 Timeline Scrubber Controls
+* Continuous Slider: Allows uninterrupted scrubbing from $50,000\text{ BCE} \rightarrow \text{Present Day}$.
+* Snap-to-Era Markers: Key historical thresholds (e.g., Neolithic Transition, Bronze Age Collapse) act as magnet snap points along the timeline track.
+* Playback Controls: Includes play/pause toggles, configurable loop bounds, and variable playback speed switches ($100\text{ years/sec}$ to $2,000\text{ years/sec}$).
+3.2 Archaeological Sample Pin Overlay
+* Toggle State: Optional map overlay rendering exact archaeological sample locations active within a selectable temporal window (e.g., $\pm 500\text{ years}$ relative to current scrubber position).
+* Pin Visuals: Micro-markers styled by confidence metrics (solid = direct C14 dating; semi-transparent = contextual/archaeological estimation). Hovering displays sample ID, published coverage depth, and lab accession metadata.
+3.3 Integrated Voxel Popups
+Selecting a voxel slice during an active temporal epoch opens an inspector panel displaying:
+
+
+1. Dominant Genetic Cluster: Top affinity population label for the active temporal slice.
+2. Admixture Breakdown: Proportional breakdown chart (e.g., $62%\text{ ANF}, 28%\text{ WHG}, 10%\text{ Steppe}$).
+3. Phenotype Reconstruction Engine (Phase 2): Predicted phenotypic traits derived from targeted SNP markers (e.g., pigmentation probabilities via HIrisPlex-S, lactose tolerance status).
+
+
+________________
+
+
+4. GPU Shader & Interpolation Pipeline
+To achieve 60 FPS performance during real-time timeline scrubbing, spatial transitions are computed entirely on the GPU via custom WebGL/WebGPU fragment shaders.
+
+
+                  ┌────────────────────────────────────────┐
+                  │ CPU Core: Timeline Controller          │
+                  │ Tracks current time value u_time_epoch │
+                  └──────────────────┬─────────────────────┘
+                                     │
+                                     ▼
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ Shader Uniform Allocation & Data Binds                                    │
+ │   - u_epoch_tex_A : Data Texture for Epoch N (e.g., Neolithic)           │
+ │   - u_epoch_tex_B : Data Texture for Epoch N+1 (e.g., Bronze Age)        │
+ │   - u_blend_factor: Linear / Sigmoidal weight [0.0 -> 1.0]                │
+ └──────────────────┬────────────────────────────────────┬───────────────────┘
+                    │                                    │
+                    ▼                                    ▼
+ ┌──────────────────────────────────────┐ ┌──────────────────────────────────┐
+ │ Spatial-Temporal Gaussian Smoothing  │ │ GPU Latent Space Interpolation   │
+ │ Filters sparse data coverage regions │ │ Blends PCA/G25 vector channels   │
+ └──────────────────┬───────────────────┘ └──────────────────┬───────────────┘
+                    │                                    │
+                    └──────────────────┬─────────────────┘
+                                       │
+                                       ▼
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ Fragment Shader Output                                                    │
+ │ RGBA Voxel Terrain Color / Alpha-Uncertainty Channel                      │
+ └───────────────────────────────────────────────────────────────────────────┘
+4.1 Shader Uniform Structure
+The engine binds two adjacent temporal textures into GPU memory simultaneously. The fragment shader blends between these data arrays based on the normalized interpolation factor u_blend_factor.
+
+
+// Uniform allocations for GPU Temporal Blending Shader
+uniform float u_time_epoch;      // Normalized total timeline position [0.0 - 1.0]
+uniform float u_blend_factor;    // Interpolation factor between active pair [0.0 - 1.0]
+uniform sampler2D u_epoch_tex_A; // Binned genetic data texture at Epoch N
+uniform sampler2D u_epoch_tex_B; // Binned genetic data texture at Epoch N+1
+uniform sampler2D u_uncertainty; // Spatial coverage density map
+
+
+varying vec2 v_uv;
+
+
+void main() {
+    vec4 dataA = texture2D(u_epoch_tex_A, v_uv);
+    vec4 dataB = texture2D(u_epoch_tex_B, v_uv);
+    
+    // Smoothstep transition curve for natural temporal morphing
+    float t = smoothstep(0.0, 1.0, u_blend_factor);
+    
+    // Interpolate latent genetic vector components (RGB = Latent Dimensions, A = Population Density)
+    vec4 blendedData = mix(dataA, dataB, t);
+    
+    // Process spatial-temporal uncertainty thresholding
+    float confidence = texture2D(u_uncertainty, v_uv).r;
+    float finalOpacity = blendedData.a * smoothstep(0.1, 0.4, confidence);
+    
+    gl_FragColor = vec4(blendedData.rgb, finalOpacity);
+}
+4.2 Smooth Temporal Morphing
+* Rather than performing discrete step cuts, genetic latent vectors (PCA / G25 coordinates encoded into RGBA texture channels) are smoothly interpolated across temporal boundaries.
+* The transition function uses a modified sigmoid/smoothstep curve to prevent unnatural linear blending artifacts across major migration waves.
+4.3 Sparse Data & Uncertainty Handling
+* Regions lacking dense aDNA coverage are processed through a spatial-temporal Gaussian filter.
+* The shader uses an uncertainty channel to adjust opacity and saturation dynamically. High-confidence regions (rich sample coverage) render with vibrant, defined boundaries, while low-confidence zones visually desaturate and fade to match underlying physical terrain.
+
+
+________________
+
+
+5. Prototyping Roadmap (Vertical Slice)
+To validate the deep-time scrubber pipeline before a full global rollout, development will focus on a localized vertical slice.
+5.1 Target Geographic Focus
+* Selected Region: The Levant & Fertile Crescent (High density of existing aDNA, clear genetic transitions between Hunter-Gatherers, early Farmers, and Pastoralists).
+5.2 Target Temporal Scope
+* Slice 1 (Neolithic): $\sim 8,000\text{ BCE}$ (Levantine Hunter-Gatherer / Natufian $\rightarrow$ Pre-Pottery Neolithic).
+* Slice 2 (Bronze Age): $\sim 2,500\text{ BCE}$ (Levant Bronze Age / Canaanite Ancestry Shift).
+* Slice 3 (Modern): Present Day (Contemporary Levantine Reference Datasets).
+5.3 Implementation Steps
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Phase 1: Data Extraction & Preprocessing                                   │
+│   - Filter AADR dataset for Levantine coordinate bounding box.             │
+│   - Execute Python pipeline to compute 3 Discrete Epoch Data Textures.     │
+└─────────────────────────────────────┬──────────────────────────────────────┘
+                                      │
+                                      ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Phase 2: Pyramid Grid Alignment                                            │
+│   - Extend scripts/asia.py to bake spatial textures into LOD tile layout.  │
+│   - Normalize RGB color spaces for G25 latent genomic vectors.             │
+└─────────────────────────────────────┬──────────────────────────────────────┘
+                                      │
+                                      ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Phase 3: WebGL Engine Integration                                          │
+│   - Implement dual-texture binding logic in core renderer.                 │
+│   - Inject dynamic interpolation GLSL fragment shader.                     │
+└─────────────────────────────────────┬──────────────────────────────────────┘
+                                      │
+                                      ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Phase 4: UI Scrubber & Validation                                          │
+│   - Mount React timeline control bar component.                            │
+│   - Benchmark frame times during rapid scrubbing across Levant test grid.  │
+└────────────────────────────────────────────────────────────────────────────┘
+
