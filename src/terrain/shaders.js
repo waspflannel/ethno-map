@@ -44,6 +44,7 @@ export const shared = {
   uPushCurrId: { value: 0 },
   uPushWeightPrev: { value: 0 },
   uPushWeightCurr: { value: 0 },
+  uEthnoMode: { value: 0 },
 };
 
 const VERT_HEAD = /* glsl */`
@@ -53,7 +54,7 @@ attribute vec4 aBorder; // x: countryId, y: landFrontierMask(W,E,N,S), z: southP
 uniform float uTime, uWorldW, uWorldH, uCell, uHoverAmt, uAppear, uAppearR;
 uniform float uHoverCore, uHoverSpread, uHoverScale, uHoverLift;
 uniform float uTransMode, uTransDir, uTransTime, uTransRadius;
-uniform float uBorderSeam, uHalfSize, uDetail;
+uniform float uBorderSeam, uHalfSize, uDetail, uEthnoMode;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
 uniform float uPushPrevId, uPushCurrId, uPushWeightPrev, uPushWeightCurr;
 uniform vec2 uHover, uAppearC, uTransCenter, uFocusCenter;
@@ -68,6 +69,7 @@ varying float vHeightFrac;
 varying float vDistFromTop;
 varying float vElevNorm;
 varying float vSouthPerim;
+varying float vOverlap;
 varying vec2 vLocalXZ;
 varying vec2 vWorldXZ;
 varying vec3 vLocalNormal;
@@ -110,9 +112,12 @@ vCountryId = aBorder.x;
 vec4 landEdges = unpackMask4(aBorder.y);
 vLandEdges = landEdges;
 vSouthPerim = aBorder.z;
+float borderBits = floor(aBorder.w + 0.5);
+float hasBorder = mod(borderBits, 2.0);
+vOverlap = step(1.5, borderBits);
 
-// Tectonic seam padding: asymmetrically retract faces touching a foreign country
-if (uBorderSeam > 0.001 && aBorder.w > 0.5) {
+// Tectonic seam padding: asymmetrically retract faces touching a foreign country or ethnic zone
+if (uBorderSeam > 0.001 && hasBorder > 0.5) {
   float singleTrim = mix(0.26, 0.23, uDetail) * uBorderSeam;
   float dualTrim = mix(0.18, 0.16, uDetail) * uBorderSeam;
   float tX = mix(singleTrim, dualTrim, landEdges.x * landEdges.y);
@@ -214,7 +219,7 @@ vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer;
 `;
 
 const FRAG_HEAD = /* glsl */`
-uniform float uTime, uWorldW, uBorderSeam, uDetail;
+uniform float uTime, uWorldW, uBorderSeam, uDetail, uEthnoMode;
 uniform float uFocusCountry, uFocusAmt, uLockedAmt;
 uniform vec2 uFocusCenter;
 varying vec3 vTint;
@@ -226,6 +231,7 @@ varying float vHeightFrac;
 varying float vDistFromTop;
 varying float vElevNorm;
 varying float vSouthPerim;
+varying float vOverlap;
 varying vec2 vLocalXZ;
 varying vec2 vWorldXZ;
 varying vec3 vLocalNormal;
@@ -301,6 +307,12 @@ if (uBorderSeam > 0.002) {
   tint += vec3(0.055, 0.042, 0.068) * innerRim * highMask * seamMask * (1.0 - otherWeight);
 }
 
+// Subtle diagonal cartographic micro-hatch on multilingual / multi-group overlap zones
+if (uEthnoMode > 0.5 && vOverlap > 0.5 && vTopFace > 0.45) {
+  float stripe = smoothstep(0.15, 0.55, sin((vLocalXZ.x + vLocalXZ.y) * 9.42478));
+  tint *= mix(0.90, 1.11, stripe * vTopFace);
+}
+
 if (vGlow > 0.002) {
   tint *= 1.0 + min(vGlow, 1.1) * mix(0.07, 0.14, vTopFace);
 }
@@ -357,7 +369,7 @@ export function createVoxelMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v18' : 'voxel-phong-simple-v18');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v19' : 'voxel-phong-simple-v19');
   material.userData.local = local;
   return material;
 }

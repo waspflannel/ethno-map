@@ -29,7 +29,8 @@ export function createHud({ onZoomIn, onZoomOut, onReset, onToggleBorders, onCle
       countryChip.hidden = true;
       return;
     }
-    countryChip.style.setProperty('--country-swatch', COUNTRY_PALETTE[country.color]);
+    const swatch = country.hexColor || COUNTRY_PALETTE[country.color] || '#f4e8dc';
+    countryChip.style.setProperty('--country-swatch', swatch);
     countryChipName.textContent = country.name;
     countryChip.hidden = false;
   }

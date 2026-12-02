@@ -58,17 +58,22 @@ export function createPartingField(levels, countriesById) {
     zeroFieldBytes[i + 3] = 255;
   }
 
-  const fieldCache = new Map(); // LRU: focusId -> Uint8Array(FIELD_N * 4)
+  const fieldCache = new Map(); // LRU: `${scope}:${focusId}` -> Uint8Array(FIELD_N * 4)
+  let activeEthnoLayer = null;
 
   function buildFocusMask(focusId) {
     pfMaskF.fill(0);
     let yMin = FIELD_H;
     let yMax = -1;
 
+    const src0 = activeEthnoLayer ? activeEthnoLayer.primaryGid0 : cid0;
+    const src1 = activeEthnoLayer ? activeEthnoLayer.primaryGid1 : cid1;
+    const src1W = activeEthnoLayer ? activeEthnoLayer.levelW[1] : r1W;
+
     for (let y = 0; y < FIELD_H; y++) {
       const row = y * FIELD_W;
       for (let x = 0; x < FIELD_W; x++) {
-        if (cid0[row + x] === focusId) {
+        if (src0[row + x] === focusId) {
           pfMaskF[row + x] = 1;
           if (y < yMin) yMin = y;
           if (y > yMax) yMax = y;
@@ -76,20 +81,20 @@ export function createPartingField(levels, countriesById) {
       }
     }
 
-    // Fallback for small nations absent at Level 0: project from Level 1
+    // Fallback for small nations/groups absent at Level 0: project from Level 1
     if (yMax < 0) {
       for (let y = 0; y < FIELD_H; y++) {
         const y1 = y << 1;
         const row0 = y * FIELD_W;
-        const row1a = y1 * r1W;
-        const row1b = row1a + r1W;
+        const row1a = y1 * src1W;
+        const row1b = row1a + src1W;
         for (let x = 0; x < FIELD_W; x++) {
           const x1 = x << 1;
           if (
-            cid1[row1a + x1] === focusId ||
-            cid1[row1a + x1 + 1] === focusId ||
-            cid1[row1b + x1] === focusId ||
-            cid1[row1b + x1 + 1] === focusId
+            src1[row1a + x1] === focusId ||
+            src1[row1a + x1 + 1] === focusId ||
+            src1[row1b + x1] === focusId ||
+            src1[row1b + x1 + 1] === focusId
           ) {
             pfMaskF[row0 + x] = 1;
             if (y < yMin) yMin = y;
@@ -99,12 +104,26 @@ export function createPartingField(levels, countriesById) {
       }
     }
 
-    // Fallback for micro-states only visible at Level 2+: stamp centroid cell
+    // Fallback for micro-states or small enclaves only visible at Level 2+: stamp centroid cell
     if (yMax < 0) {
-      const c = countriesById[focusId];
-      if (c && c.cellCount > 0) {
-        const gx = ((Math.floor(c.cx + FIELD_W * 0.5) % FIELD_W) + FIELD_W) % FIELD_W;
-        const gy = Math.max(0, Math.min(FIELD_H - 1, Math.floor(c.cz + FIELD_H * 0.5)));
+      let cx = NaN;
+      let cz = NaN;
+      if (activeEthnoLayer) {
+        const g = activeEthnoLayer.dataset.groups[focusId - 1];
+        if (g && g[7] > 0) {
+          cx = g[8];
+          cz = g[9];
+        }
+      } else {
+        const c = countriesById[focusId];
+        if (c && c.cellCount > 0) {
+          cx = c.cx;
+          cz = c.cz;
+        }
+      }
+      if (Number.isFinite(cx) && Number.isFinite(cz)) {
+        const gx = ((Math.floor(cx + FIELD_W * 0.5) % FIELD_W) + FIELD_W) % FIELD_W;
+        const gy = Math.max(0, Math.min(FIELD_H - 1, Math.floor(cz + FIELD_H * 0.5)));
         pfMaskF[gy * FIELD_W + gx] = 1;
         yMin = gy;
         yMax = gy;
@@ -246,10 +265,11 @@ export function createPartingField(levels, countriesById) {
 
   function getFieldBytes(focusId) {
     if (!focusId) return zeroFieldBytes;
-    const hit = fieldCache.get(focusId);
+    const cacheKey = activeEthnoLayer ? `${activeEthnoLayer.id}:${focusId}` : `c:${focusId}`;
+    const hit = fieldCache.get(cacheKey);
     if (hit) {
-      fieldCache.delete(focusId);
-      fieldCache.set(focusId, hit);
+      fieldCache.delete(cacheKey);
+      fieldCache.set(cacheKey, hit);
       return hit;
     }
 
@@ -387,7 +407,7 @@ export function createPartingField(levels, countriesById) {
     if (fieldCache.size >= FIELD_CACHE_LIMIT) {
       fieldCache.delete(fieldCache.keys().next().value);
     }
-    fieldCache.set(focusId, bytes);
+    fieldCache.set(cacheKey, bytes);
     return bytes;
   }
 
@@ -515,9 +535,27 @@ export function createPartingField(levels, countriesById) {
     return out;
   }
 
+  function setEthnoLayer(layer) {
+    const next = layer || null;
+    if (next === activeEthnoLayer) return;
+    activeEthnoLayer = next;
+    prevId = 0;
+    currId = 0;
+    prevBytes = zeroFieldBytes;
+    currBytes = zeroFieldBytes;
+    weightPrev = 0;
+    weightCurr = 0;
+    shared.uPushPrev.value.image.data.set(zeroFieldBytes);
+    shared.uPushPrev.value.needsUpdate = true;
+    shared.uPushCurr.value.image.data.set(zeroFieldBytes);
+    shared.uPushCurr.value.needsUpdate = true;
+    syncUniforms();
+  }
+
   return {
     update,
     sample,
+    setEthnoLayer,
     get prevId() { return prevId; },
     get currId() { return currId; },
     get weightPrev() { return weightPrev; },

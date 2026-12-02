@@ -17,6 +17,12 @@ import { createInstancedVoxelGeometry } from './geometry.js';
 import { shared, createVoxelMaterial } from './shaders.js';
 import { detectEnclaves } from './enclaves.js';
 import { createPartingField } from './partingField.js';
+import {
+  blendEthnoColorLinear,
+  decodeCellSignature,
+  doesSignatureMatchFilter,
+  getPrimaryGroupId,
+} from '../ethno/ethnoLogic.js';
 
 const REGION_BUDGET = 84000;
 const DETAIL_BUDGET = 54000;
@@ -69,6 +75,16 @@ export async function createTerrain(scene) {
 
   const enclaveHost = detectEnclaves(levels[1] || levels[0], countriesById, countryIds);
   const partingField = createPartingField(levels, countriesById);
+
+  // Active ethno-map overlay state (null or disabled -> pure Terrain mode)
+  let ethnoState = {
+    enabled: false,
+    layer: null,
+    opacity: 0.82,
+    blendMode: 'multiply',
+    filter: { familyIdx: -1, groupId: 0 },
+  };
+  const tmpBlend = [0, 0, 0];
 
   // Ground-truth land coverage pyramid from the finest raster for adaptive quadtree coastlines
   const levelData = levels.map(r => r.data);
@@ -236,9 +252,85 @@ export async function createTerrain(scene) {
       else if (relief > 0.44) relief = 0.44;
       const shade = 1 + relief * reliefScale;
 
+      const ethnoActive = ethnoState.enabled && !!ethnoState.layer;
+      let ethnoSigId = 0;
+      let ethnoPrimaryGid = 0;
+      let ethnoOverlap = 0;
+
+      if (ethnoActive) {
+        const layer = ethnoState.layer;
+        const shift = lvl > layer.maxLevel ? lvl - layer.maxLevel : 0;
+        const el = lvl > layer.maxLevel ? layer.maxLevel : lvl;
+        const eW = layer.levelW[el];
+        const eH = layer.levelH[el];
+        const eData = layer.levelData[el];
+        const ex0 = x >> shift;
+        const ey0 = y >> shift;
+        if (ey0 >= 0 && ey0 < eH) {
+          const eIdx = (ey0 * eW + (ex0 % eW)) << 2;
+          const dec = decodeCellSignature(eData[eIdx], eData[eIdx + 1], eData[eIdx + 2]);
+          ethnoSigId = dec.sigId;
+          ethnoOverlap = dec.overlapCount;
+          ethnoPrimaryGid = getPrimaryGroupId(ethnoSigId, layer.dataset);
+        }
+      }
+
       let landMask = 0;
       let southPerim = 0;
-      if (countryId > 0) {
+      if (ethnoActive) {
+        const layer = ethnoState.layer;
+        const isPolitical = !!layer.dataset.meta?.isPolitical;
+        const useFamilyBoundary = !isPolitical && lvl <= 1;
+        const shift = lvl > layer.maxLevel ? lvl - layer.maxLevel : 0;
+        const el = lvl > layer.maxLevel ? layer.maxLevel : lvl;
+        const eW = layer.levelW[el];
+        const eH = layer.levelH[el];
+        const eData = layer.levelData[el];
+        const groupsArr = layer.dataset.groups;
+
+        const samplePrimaryGid = (nx, ny) => {
+          if (ny < 0 || ny >= H) return 0;
+          const ey = ny >> shift;
+          if (ey < 0 || ey >= eH) return 0;
+          const ex = (nx >> shift) % eW;
+          const idx = (ey * eW + ex) << 2;
+          const s = ((eData[idx + 2] & 0x0f) << 16) | (eData[idx] << 8) | eData[idx + 1];
+          return getPrimaryGroupId(s, layer.dataset);
+        };
+        const sampleBoundaryKey = (nx, ny) => {
+          const gid = samplePrimaryGid(nx, ny);
+          if (!gid) return 0;
+          return useFamilyBoundary ? (groupsArr[gid - 1][2] + 1) : gid;
+        };
+
+        if (countryId > 0) {
+          const wCid = westDraw ? data[wIdx + 2] : 0;
+          const eCid = eastDraw ? data[eIdx + 2] : 0;
+          const nCid = northDraw ? data[i - stride + 2] : 0;
+          const sCid = southDraw ? data[i + stride + 2] : 0;
+          const primaryKey = ethnoPrimaryGid > 0
+            ? (useFamilyBoundary ? (groupsArr[ethnoPrimaryGid - 1][2] + 1) : ethnoPrimaryGid)
+            : 0;
+          if (westDraw && ((wCid > 0 && wCid !== countryId) || (primaryKey > 0 && sampleBoundaryKey(wx, y) !== primaryKey))) landMask |= 1;
+          if (eastDraw && ((eCid > 0 && eCid !== countryId) || (primaryKey > 0 && sampleBoundaryKey(ex, y) !== primaryKey))) landMask |= 2;
+          if (northDraw && ((nCid > 0 && nCid !== countryId) || (primaryKey > 0 && sampleBoundaryKey(x, y - 1) !== primaryKey))) landMask |= 4;
+          if (southDraw && ((sCid > 0 && sCid !== countryId) || (primaryKey > 0 && sampleBoundaryKey(x, y + 1) !== primaryKey))) landMask |= 8;
+        }
+
+        if (ethnoPrimaryGid > 0) {
+          const sGid = southDraw ? samplePrimaryGid(x, y + 1) : 0;
+          if (!southDraw || sGid !== ethnoPrimaryGid) {
+            if ((southDraw && sGid > 0 && sGid !== ethnoPrimaryGid) || !hasSouth) {
+              southPerim = 1;
+            } else {
+              const s2Same = isRenderedNeighbor(lvl, x, y + 2) && samplePrimaryGid(x, y + 2) === ethnoPrimaryGid;
+              const swSame = isRenderedNeighbor(lvl, wx, y + 1) && samplePrimaryGid(wx, y + 1) === ethnoPrimaryGid;
+              const seSame = isRenderedNeighbor(lvl, ex, y + 1) && samplePrimaryGid(ex, y + 1) === ethnoPrimaryGid;
+              if (!s2Same && !(swSame && seSame)) southPerim = 1;
+            }
+          }
+        }
+      } else if (countryId > 0) {
         const wCid = westDraw ? data[wIdx + 2] : 0;
         const eCid = eastDraw ? data[eIdx + 2] : 0;
         const nCid = northDraw ? data[i - stride + 2] : 0;
@@ -273,21 +365,57 @@ export async function createTerrain(scene) {
       let cr = colorLutLin[lutIdx] * shade;
       let cg = colorLutLin[lutIdx + 1] * shade;
       let cb = colorLutLin[lutIdx + 2] * shade;
-      if (countryId > 0 && elevation > 26) {
+
+      if (ethnoActive) {
+        const layer = ethnoState.layer;
+        const filter = ethnoState.filter;
+        const hasFilter = filter && (filter.familyIdx >= 0 || filter.groupId > 0);
+        if (ethnoPrimaryGid > 0) {
+          const eOff = ethnoPrimaryGid * 3;
+          const er = layer.colorLutLin[eOff] * shade;
+          const eg = layer.colorLutLin[eOff + 1] * shade;
+          const eb = layer.colorLutLin[eOff + 2] * shade;
+          blendEthnoColorLinear(cr, cg, cb, er, eg, eb, ethnoState.opacity, ethnoState.blendMode, tmpBlend);
+          cr = tmpBlend[0];
+          cg = tmpBlend[1];
+          cb = tmpBlend[2];
+          if (hasFilter) {
+            const matched = doesSignatureMatchFilter(ethnoSigId, layer.dataset, filter);
+            if (matched) {
+              cr *= 1.18;
+              cg *= 1.18;
+              cb *= 1.18;
+            } else {
+              const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+              cr = (cr * 0.22 + lum * 0.78 * 0.78) * 0.30;
+              cg = (cg * 0.22 + lum * 0.78 * 0.68) * 0.30;
+              cb = (cb * 0.22 + lum * 0.78 * 0.90) * 0.30;
+            }
+          }
+        } else {
+          // Unshaded region in active ethno dataset (e.g., polar ice, uninhabited desert, or non-salient GeoEPR state)
+          const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+          const dim = hasFilter ? 0.26 : 0.48;
+          cr = (cr * 0.25 + lum * 0.75 * 0.80) * dim;
+          cg = (cg * 0.25 + lum * 0.75 * 0.72) * dim;
+          cb = (cb * 0.25 + lum * 0.75 * 0.92) * dim;
+        }
+      } else if (countryId > 0 && elevation > 26) {
         const aw = alpineWeightLut[elevation];
         const at = ALPINE_COUNTRY_TINT[countryColorIdx[countryId]];
         cr *= 1 + (at[0] - 1) * aw;
         cg *= 1 + (at[1] - 1) * aw;
         cb *= 1 + (at[2] - 1) * aw;
       }
+
       colOut[o3] = cr;
       colOut[o3 + 1] = cg;
       colOut[o3 + 2] = cb;
 
-      bOut[o4] = countryId;
+      bOut[o4] = ethnoActive ? ethnoPrimaryGid : countryId;
       bOut[o4 + 1] = landMask;
       bOut[o4 + 2] = southPerim;
-      bOut[o4 + 3] = landMask > 0 ? 1 : 0;
+      bOut[o4 + 3] = (landMask > 0 ? 1 : 0) + (ethnoActive && ethnoOverlap >= 2 ? 2 : 0);
       n++;
     }
 
@@ -654,6 +782,13 @@ export async function createTerrain(scene) {
     }
   }
 
+  function readFocusId(lvl, gx, gy, pixIdx) {
+    if (ethnoState.enabled && ethnoState.layer) {
+      return ethnoState.layer.sampleAt(lvl, gx, gy).primaryGid;
+    }
+    return levelData[lvl][pixIdx + 2];
+  }
+
   function buildCell(baseLevel, childLevel, x, y, wrapOffsetX = 0) {
     const raster = levels[childLevel];
     const scale = 1 << childLevel;
@@ -662,12 +797,20 @@ export async function createTerrain(scene) {
     const cover = raster.data[i];
     if (!drawable[cover]) return null;
     const elevation = raster.data[i + 1];
+    const countryId = raster.data[i + 2];
+    const focusId = ethnoState.enabled && ethnoState.layer
+      ? ethnoState.layer.sampleAt(childLevel, x, y).primaryGid
+      : countryId;
     return {
+      lvl: childLevel,
+      gx: x,
+      gy: y,
       scale,
       baseScale,
       cover,
       elevation,
-      countryId: raster.data[i + 2],
+      countryId,
+      focusId,
       key: `${baseLevel}:${childLevel}:${x}:${y}`,
       cx: (x + 0.5) / scale - width * 0.5 + wrapOffsetX,
       cz: (y + 0.5) / scale - rows * 0.5,
@@ -723,7 +866,7 @@ export async function createTerrain(scene) {
         }
         if (resolveQuadAt(level, rx, rz)) {
           const hitData = levelData[quadHit.lvl];
-          if (hitData[quadHit.idx + 2] === selCountryId && ry <= tops[hitData[quadHit.idx + 1]] + liftWorld) {
+          if (readFocusId(quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.idx) === selCountryId && ry <= tops[hitData[quadHit.idx + 1]] + liftWorld) {
             return buildCell(level, quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.wrapOffsetX);
           }
         }
@@ -746,7 +889,7 @@ export async function createTerrain(scene) {
         const rz = oz + dz * s;
         if (resolveQuadAt(level, rx, rz)) {
           const hitData = levelData[quadHit.lvl];
-          const cid = hitData[quadHit.idx + 2];
+          const cid = readFocusId(quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.idx);
           const liftWorld = cid === focusCid ? focusLiftWorld : 0;
           const comp = focusCid > 0 && cid !== focusCid ? otherCompressVal : 1;
           if (ry <= tops[hitData[quadHit.idx + 1]] * comp + liftWorld) {
@@ -776,7 +919,7 @@ export async function createTerrain(scene) {
         }
         if (resolveQuadAt(level, fx, fz)) {
           const hitData = levelData[quadHit.lvl];
-          const cid = hitData[quadHit.idx + 2];
+          const cid = readFocusId(quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.idx);
           if (cid === pushCurrId) {
             const liftWorld = cid === focusCid ? focusLiftWorld : 0;
             const comp = focusCid > 0 && cid !== focusCid ? otherCompressVal : 1;
@@ -790,7 +933,7 @@ export async function createTerrain(scene) {
       invertPush(rx, rz, 0);
       if (resolveQuadAt(level, invXZ.x, invXZ.y)) {
         const hitData = levelData[quadHit.lvl];
-        const cid = hitData[quadHit.idx + 2];
+        const cid = readFocusId(quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.idx);
         if (cid !== pushCurrId && (!prevAlive || cid !== pushPrevId)) {
           const liftWorld = cid === focusCid ? focusLiftWorld : 0;
           const comp = focusCid > 0 && cid !== focusCid ? otherCompressVal : 1;
@@ -804,7 +947,7 @@ export async function createTerrain(scene) {
         invertPush(rx, rz, pushPrevId);
         if (resolveQuadAt(level, invXZ.x, invXZ.y)) {
           const hitData = levelData[quadHit.lvl];
-          if (hitData[quadHit.idx + 2] === pushPrevId) {
+          if (readFocusId(quadHit.lvl, quadHit.gx, quadHit.gy, quadHit.idx) === pushPrevId) {
             const liftWorld = pushPrevId === focusCid ? focusLiftWorld : 0;
             const comp = focusCid > 0 && pushPrevId !== focusCid ? otherCompressVal : 1;
             if (ry <= tops[hitData[quadHit.idx + 1]] * comp + liftWorld) {
@@ -831,11 +974,45 @@ export async function createTerrain(scene) {
     });
   }
 
+  function setEthnoState(next) {
+    ethnoState = {
+      ...ethnoState,
+      ...next,
+    };
+    const activeLayer = ethnoState.enabled && ethnoState.layer ? ethnoState.layer : null;
+    shared.uEthnoMode.value = activeLayer ? 1 : 0;
+    partingField.setEthnoLayer(activeLayer);
+
+    // Immediately re-tint static Level 0 geometry (shared across wrapped twin meshes)
+    const info0 = levelInfos[0];
+    fillGeometry(
+      info0.slots[0].geometry,
+      0,
+      false,
+      0,
+      levels[0].width,
+      0,
+      levels[0].height,
+      info0.slots[0].capacity,
+    );
+
+    // Invalidate cached rects on dynamic levels 1..4 and immediately refill active zoomed level
+    for (let lvl = 1; lvl < levelInfos.length; lvl++) {
+      const info = levelInfos[lvl];
+      if (lvl === currentLevel && info.rect) {
+        refillLevel(info, info.rect);
+      } else {
+        info.rect = null;
+      }
+    }
+  }
+
   return {
     update,
     shiftHorizontal,
     pickRay,
     prewarm,
+    setEthnoState,
     countriesById,
     updatePush: partingField.update,
     samplePush: partingField.sample,

@@ -111,6 +111,34 @@ export function createCameraRig({ camera, controls, renderer, nowSec, wake, onWr
     wake(1.4);
   }
 
+  function flyTo(targetX, targetZ, targetZoom = 4.0) {
+    const goalZoom = clamp(targetZoom, MIN_ZOOM, MAX_ZOOM);
+    const fromLogZ = Math.log(camera.zoom);
+    const toLogZ = Math.log(goalZoom);
+    // Shortest wrapped horizontal path across ±180°
+    let dx = targetX - controls.target.x;
+    dx -= Math.round(dx / width) * width;
+    const destX = controls.target.x + dx;
+    const dist = Math.hypot(dx, targetZ - controls.target.z);
+    const duration = clamp(0.48 + Math.abs(toLogZ - fromLogZ) * 0.08 + dist * 0.0022, 0.52, 0.95);
+    resetFlight = {
+      start: nowSec(),
+      duration,
+      fromLogZ,
+      toLogZ,
+      fromTarget: controls.target.clone(),
+      toTarget: new THREE.Vector3(destX, 0, targetZ),
+      toZoom: goalZoom,
+      isReset: false,
+    };
+    zoomGoal = goalZoom;
+    logZoomVel = 0;
+    hasZoomAnchor = false;
+    zoomFocusWorld.set(destX, 0, targetZ);
+    wake(duration + 0.5);
+    return true;
+  }
+
   function startResetFlight() {
     const alreadyHome = Math.abs(camera.zoom - 1) < 0.01 && controls.target.lengthSq() < 0.04;
     if (alreadyHome) return false;
@@ -121,7 +149,11 @@ export function createCameraRig({ camera, controls, renderer, nowSec, wake, onWr
       start: nowSec(),
       duration,
       fromLogZ,
+      toLogZ: 0,
       fromTarget: controls.target.clone(),
+      toTarget: new THREE.Vector3(0, 0, 0),
+      toZoom: 1,
+      isReset: true,
     };
     zoomGoal = 1;
     logZoomVel = 0;
@@ -138,22 +170,24 @@ export function createCameraRig({ camera, controls, renderer, nowSec, wake, onWr
       const rawT = clamp((time - resetFlight.start) / resetFlight.duration, 0, 1);
       const zEase = easeInOutCubic(rawT);
       const pEase = easeOutCubic(rawT);
-      camera.zoom = clamp(Math.exp(lerp(resetFlight.fromLogZ, 0, zEase)), MIN_ZOOM, MAX_ZOOM);
+      camera.zoom = clamp(Math.exp(lerp(resetFlight.fromLogZ, resetFlight.toLogZ, zEase)), MIN_ZOOM, MAX_ZOOM);
       camera.updateProjectionMatrix();
       controls.target.set(
-        lerp(resetFlight.fromTarget.x, 0, pEase),
+        lerp(resetFlight.fromTarget.x, resetFlight.toTarget.x, pEase),
         0,
-        lerp(resetFlight.fromTarget.z, 0, pEase),
+        lerp(resetFlight.fromTarget.z, resetFlight.toTarget.z, pEase),
       );
+      clampTarget();
       setPose();
       zoomingFast = true;
       if (rawT >= 1) {
-        camera.zoom = 1;
+        camera.zoom = resetFlight.toZoom;
         camera.updateProjectionMatrix();
-        controls.target.set(0, 0, 0);
+        controls.target.set(resetFlight.toTarget.x, 0, resetFlight.toTarget.z);
+        clampTarget();
         setPose();
+        zoomGoal = resetFlight.toZoom;
         resetFlight = null;
-        zoomGoal = 1;
         logZoomVel = 0;
         const prevDamp = controls.enableDamping;
         controls.enableDamping = false;
@@ -212,7 +246,8 @@ export function createCameraRig({ camera, controls, renderer, nowSec, wake, onWr
       cameraMoved,
       zoomingFast,
       zoomSettling,
-      inResetFlight: !!resetFlight,
+      inResetFlight: !!resetFlight && !!resetFlight.isReset,
+      inFlight: !!resetFlight,
       halfX: camera.right / camera.zoom,
       halfZ: camera.top / camera.zoom / Math.sin(elevation),
     };
@@ -228,6 +263,7 @@ export function createCameraRig({ camera, controls, renderer, nowSec, wake, onWr
     setPose,
     step,
     zoomTo,
+    flyTo,
     startResetFlight,
     cancelResetFlight,
     clearZoomAnchor,
