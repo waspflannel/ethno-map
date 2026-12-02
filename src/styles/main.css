@@ -2,12 +2,12 @@
 
 :root {
   --bg: #0b0612;
-  --surface: rgba(21, 12, 30, 0.93);
-  --surface-elevated: rgba(31, 19, 44, 0.96);
+  --surface: rgba(21, 12, 30, 0.86);
+  --surface-elevated: rgba(31, 19, 44, 0.94);
   --surface-hover: rgba(214, 164, 240, 0.11);
   --surface-active: rgba(224, 104, 40, 0.18);
-  --line: rgba(214, 164, 240, 0.14);
-  --line-strong: rgba(214, 164, 240, 0.26);
+  --line: rgba(214, 164, 240, 0.15);
+  --line-strong: rgba(214, 164, 240, 0.28);
   --text: #f1e4e8;
   --muted: #a993b6;
   --accent: #e06828;
@@ -15,6 +15,8 @@
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0.9, 0.28, 1);
 }
 
 html, body { height: 100%; overflow: hidden; }
@@ -49,9 +51,66 @@ canvas:active { cursor: grabbing; }
   position: fixed;
   z-index: 2;
   background: var(--surface);
+  backdrop-filter: blur(14px) saturate(128%);
+  -webkit-backdrop-filter: blur(14px) saturate(128%);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Coordinated entrance once atlas finishes loading */
+body:not(.app-ready) .ui-chrome {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body:not(.app-ready) #map-rail { transform: translate3d(-14px, 0, 0) scale(0.96); }
+body:not(.app-ready) #ethno-drawer { transform: translate3d(-22px, 0, 0) scale(0.97); }
+body:not(.app-ready) #top-hud { transform: translate3d(-50%, -12px, 0) scale(0.97); }
+body:not(.app-ready) .controls-nav { transform: translate3d(-50%, 14px, 0) scale(0.97); }
+
+.ui-chrome {
+  transition:
+    opacity 0.32s var(--ease-out),
+    transform 0.38s var(--ease-out);
+}
+#ethno-drawer.ui-chrome { transition-delay: 0.04s; }
+#top-hud.ui-chrome { transition-delay: 0.06s; }
+.controls-nav.ui-chrome { transition-delay: 0.08s; }
+body.app-ready .ui-chrome { transition-delay: 0s; }
+
+/* Reusable smooth vertical collapse (grid-row + fade/slide) */
+.collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  pointer-events: none;
+  flex: none;
+  margin-top: -12px;
+  transition:
+    grid-template-rows 0.24s var(--ease-out),
+    opacity 0.18s ease-out,
+    transform 0.24s var(--ease-out),
+    margin-top 0.24s var(--ease-out);
+}
+.collapsible.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+  margin-top: 0;
+}
+.collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+#ethno-active-filter-wrap {
+  margin-top: -7px;
+}
+#ethno-active-filter-wrap.is-open {
+  margin-top: 0;
 }
 
 /* ---------- Left Map-Type Sidebar Rail ---------- */
@@ -67,7 +126,29 @@ canvas:active { cursor: grabbing; }
   border-radius: 13px;
 }
 
+.rail-indicator {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 48px;
+  height: 46px;
+  border-radius: 9px;
+  background: var(--surface-active);
+  box-shadow:
+    inset 0 0 0 1px rgba(224, 104, 40, 0.5),
+    0 4px 14px rgba(224, 104, 40, 0.16);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(0, var(--rail-y, 0px), 0);
+  transition:
+    transform 0.28s var(--ease-spring),
+    box-shadow 0.22s ease;
+  will-change: transform;
+}
+
 .rail-btn {
+  position: relative;
+  z-index: 1;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -82,9 +163,21 @@ canvas:active { cursor: grabbing; }
   justify-content: center;
   gap: 3px;
   font-family: var(--font-sans);
-  transition: background 0.16s, color 0.16s, transform 0.18s var(--ease-out);
+  transition:
+    background 0.16s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.2s var(--ease-spring);
 }
-.rail-btn[hidden] { display: none; }
+.rail-btn svg {
+  transition: transform 0.22s var(--ease-spring), stroke 0.18s ease;
+}
+.rail-btn:hover svg {
+  transform: translateY(-1px) scale(1.06);
+}
+.rail-btn.active svg {
+  transform: scale(1.04);
+}
 .rail-btn-compact {
   min-height: 36px;
   padding: 6px;
@@ -103,22 +196,62 @@ canvas:active { cursor: grabbing; }
   outline: none;
 }
 .rail-btn.active {
-  background: var(--surface-active);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px rgba(224, 104, 40, 0.45);
+}
+.rail-btn.active:hover {
+  background: transparent;
 }
 .rail-btn.rail-btn-compact.active {
   background: rgba(214, 164, 240, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(214, 164, 240, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(214, 164, 240, 0.26);
 }
-.rail-btn:active { transform: scale(0.95); }
+.rail-btn.rail-btn-compact:hover {
+  background: var(--surface-hover);
+}
+.rail-btn:active {
+  transform: scale(0.92);
+}
+.rail-btn.rail-btn-compact svg path {
+  transition: transform 0.24s var(--ease-out);
+}
+.rail-btn.rail-btn-compact:not(.active) svg path {
+  transform: translateX(-2px);
+}
+
+/* Smooth collapse/expand of the drawer-toggle button in Terrain mode */
+.rail-drawer-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: scale(0.88);
+  pointer-events: none;
+  margin-top: -5px;
+  transition:
+    grid-template-rows 0.24s var(--ease-out),
+    opacity 0.18s ease,
+    transform 0.24s var(--ease-out),
+    margin-top 0.24s var(--ease-out);
+}
+.rail-drawer-slot.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  margin-top: 0;
+}
+.rail-drawer-slot-inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
 .rail-sep {
   width: 28px;
   height: 1px;
   background: var(--line);
   margin: 2px 0;
 }
-.rail-sep[hidden] { display: none; }
 
 /* ---------- Collapsible Ethno-Map Explorer Drawer ---------- */
 #ethno-drawer {
@@ -133,8 +266,27 @@ canvas:active { cursor: grabbing; }
   padding: 15px;
   gap: 12px;
   overflow: hidden;
+  transform-origin: left top;
+  opacity: 0;
+  transform: translate3d(-18px, 0, 0) scale(0.972);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    transform 0.28s var(--ease-out),
+    opacity 0.2s ease-out,
+    visibility 0s linear 0.28s;
+  will-change: transform, opacity;
 }
-#ethno-drawer[hidden] { display: none; }
+#ethno-drawer.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    transform 0.3s var(--ease-out),
+    opacity 0.22s ease-out,
+    visibility 0s linear 0s;
+}
 
 .ethno-header {
   display: flex;
@@ -162,6 +314,10 @@ canvas:active { cursor: grabbing; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: opacity 0.16s ease;
+}
+.ethno-summary.is-updating {
+  animation: fadeSwap 0.24s var(--ease-out);
 }
 
 .icon-btn {
@@ -176,7 +332,7 @@ canvas:active { cursor: grabbing; }
   display: grid;
   place-items: center;
   flex: none;
-  transition: background 0.14s, color 0.14s;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.18s var(--ease-spring);
 }
 .icon-btn:hover,
 .icon-btn:focus-visible {
@@ -184,17 +340,28 @@ canvas:active { cursor: grabbing; }
   color: var(--text);
   outline: none;
 }
+.icon-btn:active {
+  transform: scale(0.88);
+}
 
 .ethno-loading {
+  position: relative;
+  overflow: hidden;
   font-size: 12px;
   color: var(--accent-soft);
   padding: 6px 10px;
   border-radius: 8px;
   background: rgba(224, 104, 40, 0.12);
-  border: 1px solid rgba(224, 104, 40, 0.25);
-  flex: none;
+  border: 1px solid rgba(224, 104, 40, 0.28);
 }
-.ethno-loading[hidden] { display: none; }
+.ethno-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(240, 148, 94, 0.22), transparent);
+  transform: translateX(-100%);
+  animation: loadingSweep 1.15s var(--ease-out) infinite;
+}
 
 .ethno-section {
   display: flex;
@@ -221,13 +388,39 @@ canvas:active { cursor: grabbing; }
   color: var(--text);
 }
 
-/* Layer switcher */
+/* Layer switcher with gliding active highlight */
 .ethno-layer-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
+.ethno-layer-indicator {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: 8px;
+  background: var(--surface-active);
+  border: 1px solid rgba(224, 104, 40, 0.54);
+  box-shadow: 0 4px 16px rgba(224, 104, 40, 0.12);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, var(--layer-y, 0px), 0);
+  height: var(--layer-h, 48px);
+  transition:
+    transform 0.26s var(--ease-out),
+    height 0.22s var(--ease-out),
+    opacity 0.18s ease;
+  will-change: transform;
+}
+.ethno-layer-indicator.is-ready {
+  opacity: 1;
+}
 .ethno-layer-btn {
+  position: relative;
+  z-index: 1;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.02);
   color: var(--text);
@@ -237,9 +430,12 @@ canvas:active { cursor: grabbing; }
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 1.5px;
+  gap: 2px;
   font-family: var(--font-sans);
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background 0.16s ease,
+    border-color 0.18s ease,
+    transform 0.18s var(--ease-spring);
 }
 .ethno-layer-btn:hover,
 .ethno-layer-btn:focus-visible {
@@ -248,8 +444,14 @@ canvas:active { cursor: grabbing; }
   outline: none;
 }
 .ethno-layer-btn.active {
-  background: var(--surface-active);
-  border-color: rgba(224, 104, 40, 0.50);
+  background: transparent;
+  border-color: transparent;
+}
+.ethno-layer-btn.active:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.ethno-layer-btn:active {
+  transform: scale(0.985);
 }
 .ethno-layer-title {
   font-size: 12.5px;
@@ -258,11 +460,19 @@ canvas:active { cursor: grabbing; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 0.16s ease;
+}
+.ethno-layer-btn.active .ethno-layer-title {
+  color: #fff6f2;
 }
 .ethno-layer-meta {
   font-size: 11px;
   line-height: 1.35;
   color: var(--muted);
+  transition: color 0.16s ease;
+}
+.ethno-layer-btn.active .ethno-layer-meta {
+  color: #cbb7d8;
 }
 
 /* Search & active filter */
@@ -277,6 +487,11 @@ canvas:active { cursor: grabbing; }
   left: 10px;
   color: var(--muted);
   pointer-events: none;
+  transition: color 0.16s ease, transform 0.2s var(--ease-out);
+}
+.ethno-search-wrap:focus-within .ethno-search-icon {
+  color: var(--accent-soft);
+  transform: scale(1.06);
 }
 #ethno-search {
   width: 100%;
@@ -287,12 +502,13 @@ canvas:active { cursor: grabbing; }
   color: var(--text);
   font: 400 12.5px/1.2 var(--font-sans);
   outline: none;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.2s ease;
 }
 #ethno-search::placeholder { color: var(--muted); }
 #ethno-search:focus {
   border-color: rgba(224, 104, 40, 0.6);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.065);
+  box-shadow: 0 0 0 3px rgba(224, 104, 40, 0.12);
 }
 .ethno-search-clear {
   position: absolute;
@@ -306,22 +522,60 @@ canvas:active { cursor: grabbing; }
   cursor: pointer;
   font-size: 15px;
   line-height: 1;
+  opacity: 0;
+  transform: scale(0.75);
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.18s var(--ease-spring), color 0.14s ease, background 0.14s ease;
 }
-.ethno-search-clear[hidden] { display: none; }
-.ethno-search-clear:hover { color: var(--text); }
+.ethno-search-clear.is-visible {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+.ethno-search-clear:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.ethno-search-clear:active { transform: scale(0.88); }
 
 .ethno-search-results {
-  max-height: 196px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 6;
+  max-height: 204px;
   overflow-y: auto;
   background: var(--surface-elevated);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--line-strong);
   border-radius: 9px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+  transform-origin: top center;
+  opacity: 0;
+  transform: translate3d(0, -6px, 0) scale(0.975);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 0.16s ease-out,
+    transform 0.2s var(--ease-out),
+    visibility 0s linear 0.2s;
 }
-.ethno-search-results[hidden] { display: none; }
+.ethno-search-results.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity 0.18s ease-out,
+    transform 0.22s var(--ease-out),
+    visibility 0s linear 0s;
+}
 .ethno-result-item {
   border: 0;
   background: transparent;
@@ -334,11 +588,16 @@ canvas:active { cursor: grabbing; }
   text-align: left;
   cursor: pointer;
   font-family: var(--font-sans);
+  transition: background 0.13s ease, transform 0.16s var(--ease-out);
 }
 .ethno-result-item:hover,
 .ethno-result-item:focus-visible {
   background: var(--surface-hover);
+  transform: translateX(2px);
   outline: none;
+}
+.ethno-result-item:active {
+  transform: translateX(1px) scale(0.985);
 }
 .ethno-result-text {
   display: flex;
@@ -377,7 +636,6 @@ canvas:active { cursor: grabbing; }
   border: 1px solid rgba(224, 104, 40, 0.35);
   font-size: 12px;
 }
-.ethno-active-filter[hidden] { display: none; }
 .ethno-active-filter button,
 .ethno-text-btn {
   border: 0;
@@ -385,13 +643,18 @@ canvas:active { cursor: grabbing; }
   color: var(--accent-soft);
   font: 600 11.5px/1 var(--font-sans);
   cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  transition: color 0.14s ease, background 0.14s ease, transform 0.16s var(--ease-spring);
 }
 .ethno-active-filter button:hover,
 .ethno-text-btn:hover {
   color: var(--text);
-  text-decoration: underline;
+  background: rgba(255, 255, 255, 0.08);
+}
+.ethno-active-filter button:active,
+.ethno-text-btn:active {
+  transform: scale(0.94);
 }
 
 /* Multi-group location inspector */
@@ -401,7 +664,6 @@ canvas:active { cursor: grabbing; }
   max-height: 210px;
   overflow: hidden;
 }
-.ethno-inspector[hidden] { display: none; }
 .ethno-inspector-meta {
   margin: 0;
   font-size: 11.5px;
@@ -427,13 +689,22 @@ canvas:active { cursor: grabbing; }
   flex-direction: column;
   gap: 2px;
   font-family: var(--font-sans);
-  transition: background 0.14s, border-color 0.14s;
+  animation: cardEnter 0.22s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+  transition:
+    background 0.14s ease,
+    border-color 0.16s ease,
+    transform 0.18s var(--ease-spring);
 }
 .ethno-inspect-card:hover,
 .ethno-inspect-card:focus-visible {
   background: var(--surface-hover);
   border-color: var(--line-strong);
+  transform: translateY(-1px);
   outline: none;
+}
+.ethno-inspect-card:active {
+  transform: scale(0.985);
 }
 .ethno-inspect-card.active {
   background: var(--surface-active);
@@ -487,6 +758,9 @@ canvas:active { cursor: grabbing; }
   gap: 2px;
   padding-right: 3px;
 }
+.ethno-legend-list.is-swapping {
+  animation: fadeSwap 0.22s var(--ease-out);
+}
 .ethno-legend-row {
   border: 0;
   background: transparent;
@@ -499,16 +773,23 @@ canvas:active { cursor: grabbing; }
   text-align: left;
   cursor: pointer;
   font-family: var(--font-sans);
-  transition: background 0.14s;
+  transition:
+    background 0.14s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s var(--ease-out);
 }
 .ethno-legend-row:hover,
 .ethno-legend-row:focus-visible {
   background: var(--surface-hover);
+  transform: translateX(2px);
   outline: none;
+}
+.ethno-legend-row:active {
+  transform: translateX(1px) scale(0.985);
 }
 .ethno-legend-row.active {
   background: var(--surface-active);
-  box-shadow: inset 0 0 0 1px rgba(224, 104, 40, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(224, 104, 40, 0.44);
 }
 .ethno-swatch {
   width: 10px;
@@ -517,6 +798,11 @@ canvas:active { cursor: grabbing; }
   background: var(--sw, #b79be8);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
   flex: none;
+  transition: transform 0.18s var(--ease-spring);
+}
+.ethno-legend-row:hover .ethno-swatch,
+.ethno-legend-row.active .ethno-swatch {
+  transform: scale(1.14);
 }
 .ethno-legend-name {
   font-size: 12px;
@@ -564,6 +850,9 @@ canvas:active { cursor: grabbing; }
   background: rgba(214, 164, 240, 0.18);
   border-radius: 4px;
 }
+#ethno-drawer ::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 164, 240, 0.32);
+}
 
 /* Minimal top voxel-to-km scale readout + locked country chip */
 #top-hud {
@@ -571,7 +860,7 @@ canvas:active { cursor: grabbing; }
   z-index: 2;
   top: 18px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -579,7 +868,10 @@ canvas:active { cursor: grabbing; }
   white-space: nowrap;
 }
 #top-hud .panel { position: static; }
-#scale-bar { padding: 7px 14px; }
+#scale-bar {
+  padding: 7px 14px;
+  transition: transform 0.24s var(--ease-out);
+}
 #voxel-scale {
   font: 500 12.5px/1.2 var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -587,15 +879,38 @@ canvas:active { cursor: grabbing; }
   letter-spacing: 0.01em;
 }
 #country-chip {
-  pointer-events: auto;
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 5px 8px 5px 12px;
   font: 600 12.5px/1.2 var(--font-sans);
   color: var(--text);
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding-left: 0;
+  padding-right: 0;
+  border-color: transparent;
+  margin-left: -8px;
+  transform: translate3d(-8px, 0, 0) scale(0.94);
+  transition:
+    max-width 0.28s var(--ease-out),
+    opacity 0.18s ease-out,
+    transform 0.26s var(--ease-spring),
+    padding 0.24s var(--ease-out),
+    margin-left 0.24s var(--ease-out),
+    border-color 0.2s ease;
 }
-#country-chip[hidden] { display: none; }
+#country-chip.is-visible {
+  pointer-events: auto;
+  max-width: 340px;
+  opacity: 1;
+  padding: 5px 8px 5px 12px;
+  border-color: var(--line);
+  margin-left: 0;
+  transform: translate3d(0, 0, 0) scale(1);
+}
 .country-locked-meta {
   font-weight: 500;
   color: var(--muted);
@@ -611,7 +926,7 @@ canvas:active { cursor: grabbing; }
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.14s, color 0.14s;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.16s var(--ease-spring);
 }
 #country-clear:hover,
 #country-clear:focus-visible {
@@ -619,6 +934,7 @@ canvas:active { cursor: grabbing; }
   color: var(--text);
   outline: none;
 }
+#country-clear:active { transform: scale(0.86); }
 
 .country-dot {
   width: 9px;
@@ -627,13 +943,14 @@ canvas:active { cursor: grabbing; }
   background: var(--country-swatch, #f4e8dc);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28);
   flex: none;
+  transition: background-color 0.2s ease;
 }
 
 /* Bottom map controls: zoom, home, borders */
 .controls-nav {
   bottom: 20px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -652,7 +969,11 @@ canvas:active { cursor: grabbing; }
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.16s, transform 0.18s var(--ease-out), color 0.16s;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s var(--ease-spring),
+    color 0.16s ease;
 }
 .controls-nav button.nav-toggle {
   width: auto;
@@ -665,10 +986,16 @@ canvas:active { cursor: grabbing; }
   color: var(--muted);
   white-space: nowrap;
 }
+.controls-nav button.nav-toggle svg {
+  transition: transform 0.2s var(--ease-spring), opacity 0.16s ease;
+}
 .controls-nav button.nav-toggle.active {
-  background: rgba(214, 164, 240, 0.15);
+  background: rgba(214, 164, 240, 0.16);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px rgba(214, 164, 240, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(214, 164, 240, 0.28);
+}
+.controls-nav button.nav-toggle.active svg {
+  transform: scale(1.06);
 }
 .nav-sep {
   width: 1px;
@@ -683,7 +1010,7 @@ canvas:active { cursor: grabbing; }
   color: var(--text);
   outline: none;
 }
-.controls-nav button:active { transform: scale(0.94); }
+.controls-nav button:active { transform: scale(0.91); }
 
 /* Ephemeral hover tooltip */
 .card .row {
@@ -735,6 +1062,7 @@ canvas:active { cursor: grabbing; }
   background: var(--swatch);
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.22);
   flex: none;
+  transition: background-color 0.16s ease;
 }
 
 #tooltip {
@@ -745,9 +1073,9 @@ canvas:active { cursor: grabbing; }
   max-width: 286px;
   pointer-events: none;
   opacity: 0;
-  scale: 0.94;
-  transition: opacity 0.14s var(--ease-out), scale 0.2s var(--ease-out);
-  will-change: transform;
+  scale: 0.93;
+  transition: opacity 0.14s var(--ease-out), scale 0.22s var(--ease-spring);
+  will-change: transform, opacity, scale;
 }
 #tooltip.show { opacity: 1; scale: 1; }
 
@@ -761,7 +1089,7 @@ canvas:active { cursor: grabbing; }
   gap: 14px;
   background: var(--bg);
   color: var(--muted);
-  transition: opacity 0.55s var(--ease-out);
+  transition: opacity 0.52s var(--ease-out);
 }
 #status.done { opacity: 0; pointer-events: none; }
 .spinner {
@@ -772,9 +1100,33 @@ canvas:active { cursor: grabbing; }
   box-shadow: 0 0 22px rgba(227, 100, 38, 0.4);
   animation: spin 1.1s var(--ease-out) infinite;
 }
+
 @keyframes spin {
   50% { transform: rotate(90deg) scale(0.8); background: var(--accent); }
   100% { transform: rotate(180deg); }
+}
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes fadeSwap {
+  from {
+    opacity: 0.35;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes loadingSweep {
+  to { transform: translateX(100%); }
 }
 
 @media (max-width: 720px) {
@@ -794,6 +1146,9 @@ canvas:active { cursor: grabbing; }
     bottom: 74px;
     left: 12px;
     transform: none;
+  }
+  body:not(.app-ready) #top-hud {
+    transform: translate3d(0, 10px, 0) scale(0.97);
   }
 }
 

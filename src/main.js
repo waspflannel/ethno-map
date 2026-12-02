@@ -94,9 +94,21 @@ async function start() {
       hoverTarget.x += shiftX;
       shared.uHover.value.x += shiftX;
       shared.uRipple.value.x += shiftX;
+      shared.uModeWave.value.x += shiftX;
       if (terrain) terrain.shiftHorizontal(shiftX);
     },
   });
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  function triggerModeWave() {
+    if (prefersReducedMotion()) return;
+    const z = Math.max(0.25, camera.zoom);
+    const halfSpan = Math.hypot((camera.right - camera.left) * 0.5 / z, (camera.top - camera.bottom) * 0.5 / z);
+    shared.uModeWave.value.set(controls.target.x, controls.target.z, nowSec(), Math.max(24, halfSpan * 1.15));
+    wake(0.95);
+  }
 
   function syncTerrainEthno() {
     if (!terrain) return;
@@ -172,6 +184,7 @@ async function start() {
       ethnoSidebar.setActiveLayer(nextLayerId, loaded.dataset);
       ethnoSidebar.setLoading(false);
       syncTerrainEthno();
+      triggerModeWave();
       pointerDirty = true;
     } catch (err) {
       console.error(err);
@@ -189,6 +202,7 @@ async function start() {
     resetFocusUniforms();
     ethnoSidebar.setMapMode(mapMode);
     syncTerrainEthno();
+    triggerModeWave();
     pointerDirty = true;
   }
 
@@ -199,6 +213,7 @@ async function start() {
       ethnoFilter = nextFilter;
       ethnoSidebar.setFilter(ethnoFilter);
       syncTerrainEthno();
+      triggerModeWave();
     },
     onSelectSearchGroup(gid) {
       if (!ethnoLayer) return;
@@ -568,6 +583,7 @@ async function start() {
         shared.uFocusAmt.value > 0.005 ||
         hoverHalo.visible ||
         time - shared.uRipple.value.z < 3 ||
+        time - shared.uModeWave.value.z < 0.75 ||
         time - terrain.appearTime < 1.2;
 
       if (keepAnimating || forceRenderNext) {

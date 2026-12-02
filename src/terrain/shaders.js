@@ -45,6 +45,7 @@ export const shared = {
   uPushWeightPrev: { value: 0 },
   uPushWeightCurr: { value: 0 },
   uEthnoMode: { value: 0 },
+  uModeWave: { value: new THREE.Vector4(0, 0, -100, 120) },
 };
 
 const VERT_HEAD = /* glsl */`
@@ -59,7 +60,7 @@ uniform float uFocusCountry, uFocusAmt, uLockedAmt, uPlateLift;
 uniform float uPushPrevId, uPushCurrId, uPushWeightPrev, uPushWeightCurr;
 uniform vec2 uHover, uAppearC, uTransCenter, uFocusCenter;
 uniform sampler2D uPushPrev, uPushCurr;
-uniform vec4 uRipple;
+uniform vec4 uRipple, uModeWave;
 varying vec3 vTint;
 varying float vCountryId;
 varying float vGlow;
@@ -177,6 +178,19 @@ if (rt >= 0.0 && rt < 3.0) {
   lift += wave * 0.65;
 }
 
+// Mode & dataset-layer switch sweep pulse
+float modePulse = 0.0;
+float mt = uTime - uModeWave.z;
+if (mt >= 0.0 && mt < 0.72) {
+  float mNorm = clamp(length(wrapDeltaXZ(displacedXZ, uModeWave.xy)) / max(uModeWave.w, 1.0), 0.0, 1.0);
+  float mDelay = mNorm * 0.24;
+  float mp = clamp((mt - mDelay) / 0.34, 0.0, 1.0);
+  if (mp > 0.0 && mp < 1.0) {
+    modePulse = sin(mp * 3.14159265);
+    lift += modePulse * 0.42;
+  }
+}
+
 // Initial map reveal
 float grow = 1.0;
 float appearElapsed = uTime - uAppear;
@@ -215,7 +229,7 @@ transformed.xz *= (1.0 + hoverExpand) * mix(0.42, 1.0, clamp(grow, 0.0, 1.0)) * 
 transformed.y = (transformed.y * otherCompress * grow * transScaleY + (plateLift * upper + lift * (0.22 + 0.78 * upper)) * transScaleY) * uCell;
 transformed.xz += displacedXZ;
 
-vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer;
+vGlow = (hero * 0.85 + collar * 0.24) * uHoverAmt + wave * 0.65 + transShimmer + modePulse * 0.26;
 `;
 
 const FRAG_HEAD = /* glsl */`
@@ -369,7 +383,7 @@ export function createVoxelMaterial(detail, cell) {
       .replace('#include <color_fragment>', FRAG_COLOR)
       .replace('#include <emissivemap_fragment>', FRAG_EMISSIVE);
   };
-  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v19' : 'voxel-phong-simple-v19');
+  material.customProgramCacheKey = () => (detail ? 'voxel-phong-detail-v20' : 'voxel-phong-simple-v20');
   material.userData.local = local;
   return material;
 }

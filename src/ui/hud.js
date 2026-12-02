@@ -26,13 +26,17 @@ export function createHud({ onZoomIn, onZoomOut, onReset, onToggleBorders, onCle
 
   function setSelectedCountry(country) {
     if (!country) {
-      countryChip.hidden = true;
+      countryChip.classList.remove('is-visible');
+      countryChip.inert = true;
+      countryChip.setAttribute('aria-hidden', 'true');
       return;
     }
     const swatch = country.hexColor || COUNTRY_PALETTE[country.color] || '#f4e8dc';
     countryChip.style.setProperty('--country-swatch', swatch);
     countryChipName.textContent = country.name;
-    countryChip.hidden = false;
+    countryChip.inert = false;
+    countryChip.setAttribute('aria-hidden', 'false');
+    countryChip.classList.add('is-visible');
   }
 
   function updateScale(targetZ, terrainScale) {
@@ -53,8 +57,9 @@ export function createHud({ onZoomIn, onZoomOut, onReset, onToggleBorders, onCle
   }
 
   function hideStatus() {
+    document.body.classList.add('app-ready');
     statusEl.classList.add('done');
-    setTimeout(() => { statusEl.hidden = true; }, 550);
+    setTimeout(() => { statusEl.hidden = true; }, 540);
   }
 
   return {

@@ -20,6 +20,20 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function setOpenState(el, open) {
+  if (!el) return;
+  el.classList.toggle('is-open', open);
+  el.inert = !open;
+  el.setAttribute('aria-hidden', String(!open));
+}
+
+function replayAnim(el, className) {
+  if (!el) return;
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+}
+
 export function createEthnoSidebar({
   onMapModeChange,
   onLayerChange,
@@ -29,20 +43,23 @@ export function createEthnoSidebar({
 }) {
   const ethnoBtn = document.querySelector('#mode-ethnicity');
   const terrainBtn = document.querySelector('#mode-terrain');
-  const railSepEl = document.querySelector('#map-rail .rail-sep');
+  const railIndicator = document.querySelector('#rail-indicator');
+  const railDrawerSlot = document.querySelector('#rail-drawer-slot');
   const drawerToggleBtn = document.querySelector('#toggle-ethno-drawer');
   const drawerEl = document.querySelector('#ethno-drawer');
   const drawerCloseBtn = document.querySelector('#ethno-drawer-close');
   const summaryEl = document.querySelector('#ethno-summary');
   const layerListEl = document.querySelector('#ethno-layer-list');
+  const loadingWrapEl = document.querySelector('#ethno-loading-wrap');
   const loadingBannerEl = document.querySelector('#ethno-loading');
+  const searchSectionEl = document.querySelector('.ethno-search-section');
   const searchInput = document.querySelector('#ethno-search');
   const searchClearBtn = document.querySelector('#ethno-search-clear');
   const searchResultsEl = document.querySelector('#ethno-search-results');
-  const activeFilterBar = document.querySelector('#ethno-active-filter');
+  const activeFilterWrap = document.querySelector('#ethno-active-filter-wrap');
   const activeFilterLabel = document.querySelector('#ethno-active-filter-label');
   const activeFilterClear = document.querySelector('#ethno-active-filter-clear');
-  const inspectorEl = document.querySelector('#ethno-inspector');
+  const inspectorWrapEl = document.querySelector('#ethno-inspector-wrap');
   const inspectorHeadEl = document.querySelector('#ethno-inspector-head');
   const inspectorListEl = document.querySelector('#ethno-inspector-list');
   const inspectorClearBtn = document.querySelector('#ethno-inspector-clear');
@@ -52,27 +69,74 @@ export function createEthnoSidebar({
   let currentMode = 'ethnicity';
   let drawerOpen = true;
   let activeLayerId = 'imb2026';
+  let renderedLayerId = '';
   let currentDataset = null;
   let currentFilter = { familyIdx: -1, groupId: 0 };
 
-  // Render static dataset layer switcher buttons
-  layerListEl.innerHTML = ETHNO_LAYER_SPECS.map(spec => `
+  // Render gliding highlight indicator + dataset layer switcher buttons
+  layerListEl.innerHTML = `<span class="ethno-layer-indicator" aria-hidden="true"></span>${ETHNO_LAYER_SPECS.map(spec => `
     <button
       type="button"
-      class="ethno-layer-btn"
+      class="ethno-layer-btn${spec.id === activeLayerId ? ' active' : ''}"
       data-layer-id="${spec.id}"
       aria-pressed="${spec.id === activeLayerId}"
     >
       <span class="ethno-layer-title">${escapeHtml(spec.label)}</span>
       <span class="ethno-layer-meta">${escapeHtml(spec.subtitle)}</span>
     </button>
-  `).join('');
+  `).join('')}`;
+
+  const layerIndicatorEl = layerListEl.querySelector('.ethno-layer-indicator');
+
+  function updateRailIndicator() {
+    if (!railIndicator) return;
+    const targetBtn = currentMode === 'ethnicity' ? ethnoBtn : terrainBtn;
+    if (!targetBtn) return;
+    const y = Math.max(0, targetBtn.offsetTop - 6);
+    railIndicator.style.setProperty('--rail-y', `${y}px`);
+  }
+
+  function updateLayerIndicator(layerId = activeLayerId) {
+    if (!layerIndicatorEl) return;
+    const btn = layerListEl.querySelector(`button[data-layer-id="${layerId}"]`);
+    if (!btn || btn.offsetHeight === 0) return;
+    layerIndicatorEl.style.setProperty('--layer-y', `${btn.offsetTop}px`);
+    layerIndicatorEl.style.setProperty('--layer-h', `${btn.offsetHeight}px`);
+    layerIndicatorEl.classList.add('is-ready');
+  }
+
+  function highlightLayerButton(layerId) {
+    for (const btn of layerListEl.querySelectorAll('button[data-layer-id]')) {
+      const active = btn.dataset.layerId === layerId;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    updateLayerIndicator(layerId);
+  }
+
+  // Keep gliding indicators pixel-aligned after fonts load or viewport resizes
+  requestAnimationFrame(() => {
+    updateRailIndicator();
+    updateLayerIndicator();
+  });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      updateRailIndicator();
+      updateLayerIndicator();
+    });
+  }
+  addEventListener('resize', () => {
+    updateRailIndicator();
+    updateLayerIndicator();
+  });
 
   layerListEl.addEventListener('click', e => {
     const btn = e.target.closest('button[data-layer-id]');
     if (!btn) return;
     const nextId = btn.dataset.layerId;
     if (nextId && nextId !== activeLayerId) {
+      activeLayerId = nextId;
+      highlightLayerButton(nextId);
       onLayerChange(nextId);
     }
   });
@@ -94,18 +158,25 @@ export function createEthnoSidebar({
   drawerToggleBtn.addEventListener('click', () => setDrawerOpen(!drawerOpen));
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
 
+  function setSearchResultsOpen(open) {
+    setOpenState(searchResultsEl, open);
+  }
+
   function renderSearchResults() {
     const q = searchInput.value.trim();
-    searchClearBtn.hidden = q.length === 0;
-    if (!q || !currentDataset) {
-      searchResultsEl.hidden = true;
-      searchResultsEl.innerHTML = '';
+    const hasQuery = q.length > 0;
+    searchClearBtn.classList.toggle('is-visible', hasQuery);
+    searchClearBtn.tabIndex = hasQuery ? 0 : -1;
+    searchClearBtn.setAttribute('aria-hidden', String(!hasQuery));
+
+    if (!hasQuery || !currentDataset) {
+      setSearchResultsOpen(false);
       return;
     }
     const hits = searchEthnoGroups(currentDataset, q, 18);
-    searchResultsEl.hidden = false;
     if (hits.length === 0) {
       searchResultsEl.innerHTML = '<div class="ethno-empty">No matching groups in this layer.</div>';
+      setSearchResultsOpen(true);
       return;
     }
     searchResultsEl.innerHTML = hits.map(g => {
@@ -123,9 +194,33 @@ export function createEthnoSidebar({
         </button>
       `;
     }).join('');
+    setSearchResultsOpen(true);
   }
 
   searchInput.addEventListener('input', renderSearchResults);
+  searchInput.addEventListener('focus', () => {
+    if (searchInput.value.trim().length > 0 && currentDataset) {
+      renderSearchResults();
+    }
+  });
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (searchResultsEl.classList.contains('is-open')) {
+        e.stopPropagation();
+        setSearchResultsOpen(false);
+      } else if (searchInput.value) {
+        e.stopPropagation();
+        searchInput.value = '';
+        renderSearchResults();
+      }
+      searchInput.blur();
+    }
+  });
+  document.addEventListener('pointerdown', e => {
+    if (searchSectionEl && !searchSectionEl.contains(e.target)) {
+      setSearchResultsOpen(false);
+    }
+  });
   searchClearBtn.addEventListener('click', () => {
     searchInput.value = '';
     renderSearchResults();
@@ -137,7 +232,7 @@ export function createEthnoSidebar({
     if (!btn || !currentDataset) return;
     const gid = Number(btn.dataset.gid);
     if (!gid) return;
-    searchResultsEl.hidden = true;
+    setSearchResultsOpen(false);
     onSelectSearchGroup(gid);
   });
 
@@ -175,10 +270,13 @@ export function createEthnoSidebar({
   function setDrawerOpen(open) {
     drawerOpen = !!open;
     const shouldShow = currentMode === 'ethnicity' && drawerOpen;
-    drawerEl.hidden = !shouldShow;
+    setOpenState(drawerEl, shouldShow);
     drawerToggleBtn.setAttribute('aria-expanded', String(shouldShow));
     drawerToggleBtn.title = shouldShow ? 'Collapse ethno panel' : 'Expand ethno panel';
     drawerToggleBtn.classList.toggle('active', shouldShow);
+    if (shouldShow) {
+      requestAnimationFrame(() => updateLayerIndicator());
+    }
   }
 
   function setMapMode(mode) {
@@ -188,24 +286,23 @@ export function createEthnoSidebar({
     ethnoBtn.setAttribute('aria-pressed', String(isEthno));
     terrainBtn.classList.toggle('active', !isEthno);
     terrainBtn.setAttribute('aria-pressed', String(!isEthno));
-    drawerToggleBtn.hidden = !isEthno;
-    if (railSepEl) railSepEl.hidden = !isEthno;
+    setOpenState(railDrawerSlot, isEthno);
     document.body.dataset.mapMode = mode;
+    updateRailIndicator();
     if (isEthno) {
       setDrawerOpen(drawerOpen);
     } else {
-      drawerEl.hidden = true;
+      setOpenState(drawerEl, false);
+      setSearchResultsOpen(false);
     }
   }
 
   function setActiveLayer(layerId, dataset) {
+    const layerChanged = renderedLayerId !== '' && renderedLayerId !== layerId;
     activeLayerId = layerId;
+    renderedLayerId = layerId;
     currentDataset = dataset;
-    for (const btn of layerListEl.querySelectorAll('button[data-layer-id]')) {
-      const active = btn.dataset.layerId === layerId;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    }
+    highlightLayerButton(layerId);
 
     if (!dataset) return;
     const m = dataset.meta;
@@ -218,12 +315,18 @@ export function createEthnoSidebar({
         ? 'Regions (Native Land)'
         : 'Language Families · Glottolog v5.4';
     renderLegend();
-    renderSearchResults();
+    if (layerChanged) {
+      replayAnim(summaryEl, 'is-updating');
+      replayAnim(legendListEl, 'is-swapping');
+    }
+    if (searchInput.value.trim()) {
+      renderSearchResults();
+    }
   }
 
   function setLoading(isLoading, message = 'Loading dataset…') {
-    loadingBannerEl.hidden = !isLoading;
     if (isLoading) loadingBannerEl.textContent = message;
+    setOpenState(loadingWrapEl, !!isLoading);
   }
 
   function renderLegend() {
@@ -252,7 +355,6 @@ export function createEthnoSidebar({
   function setFilter(filter) {
     currentFilter = filter || { familyIdx: -1, groupId: 0 };
     const hasFilter = currentFilter.familyIdx >= 0 || currentFilter.groupId > 0;
-    activeFilterBar.hidden = !hasFilter;
     if (hasFilter && currentDataset) {
       if (currentFilter.groupId > 0) {
         const g = currentDataset.groups[currentFilter.groupId - 1];
@@ -263,13 +365,13 @@ export function createEthnoSidebar({
         activeFilterLabel.textContent = f ? `${prefix}: ${f.name}` : 'Filtered group';
       }
     }
+    setOpenState(activeFilterWrap, hasFilter);
     renderLegend();
   }
 
   function setInspectedCell(info) {
     if (!info || !info.groups || info.groups.length === 0) {
-      inspectorEl.hidden = true;
-      inspectorListEl.innerHTML = '';
+      setOpenState(inspectorWrapEl, false);
       return;
     }
     const { countryName, elevation, groups } = info;
@@ -292,6 +394,7 @@ export function createEthnoSidebar({
         <button
           type="button"
           class="ethno-inspect-card${isFocused ? ' active' : ''}"
+          style="--i:${Math.min(idx, 6)}"
           data-focus-gid="${g.id}"
           title="Filter map to ${escapeHtml(g.name)}"
         >
@@ -305,7 +408,7 @@ export function createEthnoSidebar({
         </button>
       `;
     }).join('');
-    inspectorEl.hidden = false;
+    setOpenState(inspectorWrapEl, true);
   }
 
   return {
