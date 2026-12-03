@@ -67,7 +67,8 @@ body:not(.app-ready) .ui-chrome {
 }
 body:not(.app-ready) #map-rail { transform: translate3d(-14px, 0, 0) scale(0.96); }
 body:not(.app-ready) #ethno-drawer,
-body:not(.app-ready) #genome-drawer { transform: translate3d(-22px, 0, 0) scale(0.97); }
+body:not(.app-ready) #genome-drawer,
+body:not(.app-ready) #languages-drawer { transform: translate3d(-22px, 0, 0) scale(0.97); }
 body:not(.app-ready) #sources-control { transform: translate3d(12px, 10px, 0) scale(0.96); }
 body:not(.app-ready) #top-hud { transform: translate3d(-50%, -12px, 0) scale(0.97); }
 body:not(.app-ready) .controls-nav { transform: translate3d(-50%, 14px, 0) scale(0.97); }
@@ -78,7 +79,8 @@ body:not(.app-ready) .controls-nav { transform: translate3d(-50%, 14px, 0) scale
     transform 0.38s var(--ease-out);
 }
 #ethno-drawer.ui-chrome,
-#genome-drawer.ui-chrome { transition-delay: 0.04s; }
+#genome-drawer.ui-chrome,
+#languages-drawer.ui-chrome { transition-delay: 0.04s; }
 #top-hud.ui-chrome { transition-delay: 0.06s; }
 .controls-nav.ui-chrome,
 #sources-control.ui-chrome { transition-delay: 0.08s; }
@@ -110,10 +112,12 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
   overflow: hidden;
   min-height: 0;
 }
-#genome-active-filter-wrap {
+#genome-active-filter-wrap,
+#languages-active-filter-wrap {
   margin-top: -7px;
 }
-#genome-active-filter-wrap.is-open {
+#genome-active-filter-wrap.is-open,
+#languages-active-filter-wrap.is-open {
   margin-top: 0;
 }
 
@@ -257,9 +261,10 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
   margin: 2px 0;
 }
 
-/* ---------- Collapsible Ethno-Map & Genome Atlas Explorer Drawers ---------- */
+/* ---------- Collapsible Ethno-Map, Genome Atlas & Languages Explorer Drawers ---------- */
 #ethno-drawer,
-#genome-drawer {
+#genome-drawer,
+#languages-drawer {
   top: 18px;
   left: 80px;
   bottom: auto;
@@ -283,11 +288,13 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
     visibility 0s linear 0.28s;
   will-change: transform, opacity;
 }
-#genome-drawer {
+#genome-drawer,
+#languages-drawer {
   overflow: visible;
 }
 #ethno-drawer.is-open,
-#genome-drawer.is-open {
+#genome-drawer.is-open,
+#languages-drawer.is-open {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   pointer-events: auto;
@@ -485,8 +492,9 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
   color: #cbb7d8;
 }
 
-/* Genome population search & active filter */
-.genome-search-section { position: relative; }
+/* Genome & Languages search & active filter */
+.genome-search-section,
+.languages-search-section { position: relative; }
 .ethno-search-wrap {
   position: relative;
   display: flex;
@@ -928,20 +936,127 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
 /* Scrollbar subtlety inside drawers & search dropdowns */
 #ethno-drawer ::-webkit-scrollbar,
 #genome-drawer ::-webkit-scrollbar,
+#languages-drawer ::-webkit-scrollbar,
 #atlas-search-bar ::-webkit-scrollbar { width: 5px; }
 #ethno-drawer ::-webkit-scrollbar-track,
 #genome-drawer ::-webkit-scrollbar-track,
+#languages-drawer ::-webkit-scrollbar-track,
 #atlas-search-bar ::-webkit-scrollbar-track { background: transparent; }
 #ethno-drawer ::-webkit-scrollbar-thumb,
 #genome-drawer ::-webkit-scrollbar-thumb,
+#languages-drawer ::-webkit-scrollbar-thumb,
 #atlas-search-bar ::-webkit-scrollbar-thumb {
   background: rgba(214, 164, 240, 0.18);
   border-radius: 4px;
 }
 #ethno-drawer ::-webkit-scrollbar-thumb:hover,
 #genome-drawer ::-webkit-scrollbar-thumb:hover,
+#languages-drawer ::-webkit-scrollbar-thumb:hover,
 #atlas-search-bar ::-webkit-scrollbar-thumb:hover {
   background: rgba(214, 164, 240, 0.32);
+}
+
+/* ---------- Languages Mode Switcher & Country Speaker Breakdown ---------- */
+.lang-mode-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--line);
+}
+.lang-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 7px;
+  font: 600 11px/1 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.18s ease, transform 0.16s var(--ease-spring);
+}
+.lang-mode-btn:hover,
+.lang-mode-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
+}
+.lang-mode-btn.active {
+  background: var(--surface-active);
+  color: #fff6f2;
+  box-shadow: inset 0 0 0 1px rgba(224, 104, 40, 0.48);
+}
+.lang-mode-btn:active {
+  transform: scale(0.96);
+}
+.lang-areas-toggle {
+  width: 100%;
+  margin: 2px 0 4px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 11px/1.2 var(--font-sans);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.lang-areas-toggle[hidden] {
+  display: none;
+}
+.lang-areas-toggle:hover,
+.lang-areas-toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
+}
+.lang-areas-toggle.active {
+  background: rgba(224, 104, 40, 0.14);
+  border-color: rgba(224, 104, 40, 0.42);
+  color: #fff3eb;
+}
+.lang-areas-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: rgba(214, 164, 240, 0.28);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.lang-areas-toggle.active .lang-areas-dot {
+  background: var(--accent-soft);
+  box-shadow: 0 0 8px rgba(240, 128, 66, 0.65);
+}
+.lang-inspect-card {
+  gap: 4px;
+}
+.lang-inspect-pct {
+  font: 600 11.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  flex: none;
+}
+.lang-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(214, 164, 240, 0.12);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.lang-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--lang-sw, var(--accent-soft));
+  opacity: 0.9;
 }
 
 /* ---------- Genome Cohort Inspector & Bidirectional Map Links ---------- */
@@ -1531,7 +1646,8 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
     left: 12px;
   }
   #ethno-drawer,
-  #genome-drawer {
+  #genome-drawer,
+  #languages-drawer {
     top: 12px;
     left: 72px;
     bottom: auto;

@@ -1,5 +1,11 @@
 import { biomes, COUNTRY_PALETTE, elevationBandFor, altitudeTintHex } from '../config/worldConfig.js';
 import { formatPopulation, resolveGroupsAtSignature } from '../ethno/ethnoLogic.js';
+import {
+  formatOfficialStatus,
+  formatSpeakerPercent,
+  getCountryLanguageHex,
+  resolveLocalSpokenLanguages,
+} from '../languages/languagesLogic.js';
 
 const fmtElevation = e => (e >= 255 ? '8,000+ m' : `${(e * 32).toLocaleString()} m`);
 
@@ -77,11 +83,25 @@ export function createTooltip() {
     state.sizeDirty = true;
   }
 
-  function fillCell(cell, countriesById, ethnoLayer, genome) {
+  function fillCell(
+    cell,
+    countriesById,
+    ethnoLayer,
+    languages,
+    languagesColorMode,
+    languagesAreaLayer,
+    languagesAreaIndex,
+    inspectedLangCountryId,
+    showLangCountryAreas,
+    genome,
+  ) {
     const country = cell.countryId ? countriesById[cell.countryId] : null;
     if (country) {
       countryRowEl.hidden = false;
-      countryRowEl.style.setProperty('--country-swatch', COUNTRY_PALETTE[country.color]);
+      const swatch = languages
+        ? getCountryLanguageHex(languages.getByCountryId(cell.countryId), languages, languagesColorMode)
+        : COUNTRY_PALETTE[country.color];
+      countryRowEl.style.setProperty('--country-swatch', swatch);
       countryNameEl.textContent = country.name;
     } else {
       countryRowEl.hidden = true;
@@ -91,6 +111,95 @@ export function createTooltip() {
     const band = elevationBandFor(cell.elevation);
     elevEl.textContent = `${fmtElevation(cell.elevation)} · ${band.name}`;
     elevRowEl.hidden = false;
+
+    if (languages) {
+      const rec = cell.countryId ? languages.getByCountryId(cell.countryId) : null;
+      const prim = rec?.primaryLanguage || null;
+      const localSample = languagesAreaLayer
+        ? languagesAreaLayer.sampleAt(cell.lvl, cell.gx, cell.gy)
+        : { primaryIdx: 0, secondaryIdx: 0 };
+      const localLangs = languagesAreaLayer
+        ? resolveLocalSpokenLanguages(
+          localSample.primaryIdx,
+          localSample.secondaryIdx,
+          languagesAreaLayer,
+          languages,
+        )
+        : [];
+      const localPrimary = localLangs[0] || null;
+      const localSecondary = localLangs[1] || null;
+      const inInspectedCountry =
+        showLangCountryAreas &&
+        inspectedLangCountryId > 0 &&
+        cell.countryId === inspectedLangCountryId &&
+        languagesColorMode !== 'diversity';
+      const leadWithLocalArea = !!localPrimary && (languagesColorMode === 'areas' || inInspectedCountry);
+
+      if (leadWithLocalArea) {
+        el.style.setProperty('--swatch', localPrimary.color);
+        nameEl.textContent = localPrimary.name;
+        const meta = [localPrimary.family];
+        if (localPrimary.iso3) meta.push(`ISO ${localPrimary.iso3}`);
+        if (localSecondary) {
+          meta.push(`Co-spoken: ${localSecondary.name}`);
+        }
+        ethnoMetaEl.textContent = meta.join(' · ');
+        ethnoMetaRowEl.hidden = false;
+
+        if (prim) {
+          popLabelEl.textContent = 'Country Primary';
+          popEl.textContent = `${prim.name} · ${formatSpeakerPercent(prim.percent)}`;
+          popRowEl.hidden = false;
+        } else {
+          popRowEl.hidden = true;
+        }
+
+        if (rec && rec.totalLivingLanguages > 0) {
+          genomeLabelEl.textContent = 'Living Languages';
+          genomeValEl.textContent = `${rec.totalLivingLanguages.toLocaleString()} (Glottolog)`;
+          genomeRowEl.hidden = false;
+        } else {
+          genomeRowEl.hidden = true;
+        }
+      } else if (prim) {
+        const swatch = getCountryLanguageHex(rec, languages, languagesColorMode);
+        el.style.setProperty('--swatch', swatch);
+        nameEl.textContent = `${prim.name} · ${formatSpeakerPercent(prim.percent)}`;
+
+        const status = formatOfficialStatus(prim.officialStatus);
+        const meta = [prim.family];
+        if (status) meta.push(status);
+        if (rec.languages.length > 1) {
+          const second = rec.languages[1];
+          meta.push(`Next: ${second.name} ${formatSpeakerPercent(second.percent)}`);
+        }
+        ethnoMetaEl.textContent = meta.join(' · ');
+        ethnoMetaRowEl.hidden = false;
+
+        popLabelEl.textContent = 'Living Languages';
+        popEl.textContent = `${rec.totalLivingLanguages.toLocaleString()} (Glottolog)`;
+        popRowEl.hidden = false;
+
+        if (localPrimary && (localPrimary.code !== prim.code || localSecondary)) {
+          genomeLabelEl.textContent = 'Spoken Here';
+          genomeValEl.textContent = localSecondary
+            ? `${localPrimary.name} · ${localSecondary.name}`
+            : localPrimary.name;
+          genomeRowEl.hidden = false;
+        } else {
+          genomeRowEl.hidden = true;
+        }
+      } else {
+        el.style.setProperty('--swatch', '#5a4a6e');
+        nameEl.textContent = 'No permanent spoken languages';
+        ethnoMetaEl.textContent = 'CLDR v49 · Glottolog v5.4';
+        ethnoMetaRowEl.hidden = false;
+        popRowEl.hidden = true;
+        genomeRowEl.hidden = true;
+      }
+      state.sizeDirty = true;
+      return;
+    }
 
     if (ethnoLayer) {
       const { sigId } = ethnoLayer.sampleAt(cell.lvl, cell.gx, cell.gy);
@@ -150,18 +259,51 @@ export function createTooltip() {
     state.sizeDirty = true;
   }
 
-  function update({ cell, gnomadPop, countriesById, ethnoLayer, genome, pointerPx, visible, dt }) {
+  function update({
+    cell,
+    gnomadPop,
+    countriesById,
+    ethnoLayer,
+    languages,
+    languagesColorMode = 'primary',
+    languagesAreaLayer = null,
+    languagesAreaIndex = null,
+    inspectedLangCountryId = 0,
+    showLangCountryAreas = true,
+    genome,
+    pointerPx,
+    visible,
+    dt,
+  }) {
     const show = visible && !!(gnomadPop || cell);
     let key = '';
     if (show) {
       if (gnomadPop) key = `pop:${gnomadPop.datasetKey}:${gnomadPop.id}`;
-      else key = `${cell.key}:${ethnoLayer ? ethnoLayer.id : 'terrain'}`;
+      else if (languages) {
+        const s = languagesAreaLayer
+          ? languagesAreaLayer.sampleAt(cell.lvl, cell.gx, cell.gy)
+          : { primaryIdx: 0, secondaryIdx: 0 };
+        key = `${cell.key}:lang:${languagesColorMode}:${inspectedLangCountryId}:${showLangCountryAreas ? 1 : 0}:${s.primaryIdx}:${s.secondaryIdx}`;
+      } else key = `${cell.key}:${ethnoLayer ? ethnoLayer.id : 'terrain'}`;
     }
 
     if (show && key !== state.key) {
       state.key = key;
       if (gnomadPop) fillGnomadPop(gnomadPop, genome);
-      else fillCell(cell, countriesById, ethnoLayer, genome);
+      else {
+        fillCell(
+          cell,
+          countriesById,
+          ethnoLayer,
+          languages,
+          languagesColorMode,
+          languagesAreaLayer,
+          languagesAreaIndex,
+          inspectedLangCountryId,
+          showLangCountryAreas,
+          genome,
+        );
+      }
     }
     if (show !== state.shown) {
       state.shown = show;

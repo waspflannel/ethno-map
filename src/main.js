@@ -10,8 +10,15 @@ import { createEthnoStore } from './ethno/ethnoStore.js';
 import { hydrateGroup, resolveGroupsAtSignature } from './ethno/ethnoLogic.js';
 import { createEthnoSidebar } from './ui/ethnoSidebar.js';
 import { createGenomeSidebar } from './ui/genomeSidebar.js';
+import { createLanguagesSidebar } from './ui/languagesSidebar.js';
 import { loadGenomeAtlas } from './genome/genomeStore.js';
 import { createGenomeOverlay } from './genome/genomeOverlay.js';
+import { loadLanguageRegionsLayer, loadLanguagesAtlas } from './languages/languagesStore.js';
+import {
+  buildLanguageAreaIndex,
+  getCountryLanguageHex,
+  resolveLocalSpokenLanguages,
+} from './languages/languagesLogic.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -59,7 +66,7 @@ async function start() {
   let morphAnim = null;
   let genomeEra = 'modern'; // 'modern' | 'ancient'
 
-  // Ethno-map state
+  // Ethno-map & Languages state
   const ethnoStore = createEthnoStore();
   let mapMode = 'ethnicity';
   let ethnoLayerId = 'imb2026';
@@ -68,6 +75,14 @@ async function start() {
   let ethnoBlend = 'multiply';
   let ethnoFilter = { familyIdx: -1, groupId: 0 };
   let layerRequestSeq = 0;
+
+  let languages = null;
+  let languagesAreaLayer = null;
+  let languagesAreaIndex = null;
+  let languagesColorMode = 'primary'; // 'primary' | 'areas' | 'family' | 'diversity'
+  let languagesFilter = { langCode: '', familyName: '', diversityBand: '' };
+  let inspectedLangCountryId = 0;
+  let showLangCountryAreas = true;
 
   const hoverAmt = createSpring(235, 14);
   const hoverPos = new THREE.Vector2(1e5, 1e5);
@@ -136,6 +151,32 @@ async function start() {
       opacity: ethnoOpacity,
       blendMode: ethnoBlend,
       filter: ethnoFilter,
+    }, false);
+    terrain.setLanguagesState({
+      enabled: mapMode === 'languages' && !!languages,
+      dataset: languages,
+      areaLayer: languagesAreaLayer,
+      areaIndex: languagesAreaIndex,
+      colorMode: languagesColorMode,
+      filter: languagesFilter,
+      inspectedCountryId: inspectedLangCountryId,
+      showCountryAreas: showLangCountryAreas,
+    });
+    forceRenderNext = true;
+    wake(0.8);
+  }
+
+  function syncTerrainLanguages() {
+    if (!terrain) return;
+    terrain.setLanguagesState({
+      enabled: mapMode === 'languages' && !!languages,
+      dataset: languages,
+      areaLayer: languagesAreaLayer,
+      areaIndex: languagesAreaIndex,
+      colorMode: languagesColorMode,
+      filter: languagesFilter,
+      inspectedCountryId: inspectedLangCountryId,
+      showCountryAreas: showLangCountryAreas,
     });
     forceRenderNext = true;
     wake(0.8);
@@ -364,7 +405,23 @@ async function start() {
       syncTerrainEthno();
       changed = true;
     }
+    let languagesTerrainDirty = false;
+    if (languagesFilter.langCode || languagesFilter.familyName || languagesFilter.diversityBand) {
+      languagesFilter = { langCode: '', familyName: '', diversityBand: '' };
+      languagesSidebar.setFilter(languagesFilter);
+      languagesTerrainDirty = true;
+      changed = true;
+    }
+    if (inspectedLangCountryId) {
+      inspectedLangCountryId = 0;
+      languagesTerrainDirty = true;
+      changed = true;
+    }
+    if (languagesTerrainDirty) {
+      syncTerrainLanguages();
+    }
     ethnoSidebar.setInspectedCell(null);
+    languagesSidebar.setInspectedCountry(null);
     if (changed) {
       pointerDirty = true;
       wake(1.4);
@@ -414,8 +471,10 @@ async function start() {
     if (nextMode === mapMode) return;
     mapMode = nextMode;
     selFocusId = 0;
+    inspectedLangCountryId = 0;
     hud.setSelectedCountry(null);
     resetFocusUniforms();
+    languagesSidebar.setInspectedCountry(null);
     ethnoSidebar.setMapMode(mapMode);
 
     if (mapMode === 'genome') {
@@ -445,6 +504,66 @@ async function start() {
     onCloseDrawer: () => ethnoSidebar.setGenomeDrawerOpen(false),
   });
 
+  const languagesSidebar = createLanguagesSidebar({
+    onColorModeChange(nextColorMode) {
+      languagesColorMode = nextColorMode;
+      syncTerrainLanguages();
+      triggerModeWave();
+      pointerDirty = true;
+    },
+    onFilterChange(nextFilter) {
+      languagesFilter = {
+        langCode: nextFilter?.langCode || '',
+        familyName: nextFilter?.familyName || '',
+        diversityBand: nextFilter?.diversityBand || '',
+      };
+      languagesSidebar.setFilter(languagesFilter);
+      syncTerrainLanguages();
+      triggerModeWave();
+      pointerDirty = true;
+    },
+    onSelectCountry(rec, fly = true) {
+      if (!terrain || !rec) return;
+      const c = terrain.countriesById[rec.id];
+      if (!c) return;
+      if (mapMode !== 'languages') setMapMode('languages');
+      selFocusId = rec.id;
+      inspectedLangCountryId = rec.id;
+      const hexColor = getCountryLanguageHex(rec, languages, languagesColorMode);
+      const primLabel = rec.primaryLanguage ? ` · ${rec.primaryLanguage.name}` : '';
+      hud.setSelectedCountry({ name: `${rec.name}${primLabel}`, hexColor });
+      languagesSidebar.setInspectedCountry(rec);
+      ethnoSidebar.setLanguagesDrawerOpen(true);
+      syncTerrainLanguages();
+      if (fly && c.cellCount > 0 && Number.isFinite(c.cx) && Number.isFinite(c.cz)) {
+        shared.uRipple.value.set(c.cx, c.cz, nowSec(), 1);
+        const targetZoom = c.cellCount > 80000 ? 1.55 : c.cellCount > 12000 ? 2.4 : c.cellCount > 1500 ? 3.8 : 5.6;
+        rig.flyTo(c.cx - drawerOffsetWorldX(targetZoom), c.cz, targetZoom);
+      }
+      pointerDirty = true;
+      wake(2.2);
+    },
+    onToggleCountryAreas(nextShow) {
+      showLangCountryAreas = !!nextShow;
+      syncTerrainLanguages();
+      pointerDirty = true;
+      wake(1.0);
+    },
+    onClearInspector() {
+      languagesSidebar.setInspectedCountry(null);
+      if (inspectedLangCountryId) {
+        inspectedLangCountryId = 0;
+        syncTerrainLanguages();
+      }
+      if (mapMode === 'languages' && selFocusId) {
+        selFocusId = 0;
+        hud.setSelectedCountry(null);
+        wake(1.2);
+      }
+    },
+    onCloseDrawer: () => ethnoSidebar.setLanguagesDrawerOpen(false),
+  });
+
   const ethnoSidebar = createEthnoSidebar({
     onMapModeChange: setMapMode,
     onLayerChange: switchEthnoLayer,
@@ -458,7 +577,7 @@ async function start() {
       if (!ethnoLayer) return;
       const g = hydrateGroup(gid, ethnoLayer.dataset);
       if (!g) return;
-      if (mapMode === 'genome') setMapMode('ethnicity');
+      if (mapMode === 'genome' || mapMode === 'languages') setMapMode('ethnicity');
       if (genomeOverlay) genomeOverlay.setLocatedPopulation(null);
       if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
         ethnoFilter = { familyIdx: -1, groupId: 0 };
@@ -491,6 +610,7 @@ async function start() {
     },
     onViewInGenome: viewPopulationInGenome,
     onGenomeDrawerToggle: open => genomeSidebar.setOpen(open),
+    onLanguagesDrawerToggle: open => languagesSidebar.setOpen(open),
   });
 
   const hud = createHud({
@@ -553,6 +673,15 @@ async function start() {
       }
       const g = hydrateGroup(selFocusId, ethnoLayer.dataset);
       hud.setSelectedCountry(g ? { name: g.name, hexColor: g.color } : null);
+    } else if (mapMode === 'languages' && languages) {
+      const rec = languages.getByCountryId(selFocusId);
+      if (rec) {
+        const hexColor = getCountryLanguageHex(rec, languages, languagesColorMode);
+        const primLabel = rec.primaryLanguage ? ` · ${rec.primaryLanguage.name}` : '';
+        hud.setSelectedCountry({ name: `${rec.name}${primLabel}`, hexColor });
+      } else {
+        hud.setSelectedCountry(terrain.countriesById[selFocusId] || null);
+      }
     } else {
       hud.setSelectedCountry(terrain.countriesById[selFocusId] || null);
     }
@@ -654,6 +783,24 @@ async function start() {
       } else {
         ethnoSidebar.setInspectedCell(null);
       }
+    } else if (mapMode === 'languages') {
+      if (cell && cell.focusId) {
+        lockFocus(cell);
+        const rec = languages ? languages.getByCountryId(cell.countryId) : null;
+        if (rec) {
+          const prevInspected = inspectedLangCountryId;
+          inspectedLangCountryId = rec.id;
+          ethnoSidebar.setLanguagesDrawerOpen(true);
+          languagesSidebar.setInspectedCountry(rec);
+          if (prevInspected !== inspectedLangCountryId) {
+            syncTerrainLanguages();
+          }
+        }
+      } else if (selFocusId || inspectedLangCountryId || languagesFilter.langCode || languagesFilter.familyName || languagesFilter.diversityBand) {
+        clearSelection();
+      } else {
+        languagesSidebar.setInspectedCountry(null);
+      }
     } else if (cell && cell.focusId) {
       lockFocus(cell);
     } else {
@@ -672,6 +819,7 @@ async function start() {
     else if (e.key === '1') setMapMode('ethnicity');
     else if (e.key === '2') setMapMode('terrain');
     else if (e.key === '3' || e.key === 'g' || e.key === 'G') setMapMode(mapMode === 'genome' ? 'ethnicity' : 'genome');
+    else if (e.key === '4' || e.key === 'l' || e.key === 'L') setMapMode(mapMode === 'languages' ? 'ethnicity' : 'languages');
     else if (mapMode === 'genome' && (e.key === 'm' || e.key === 'M')) setGenomeEra('modern');
     else if (mapMode === 'genome' && (e.key === 'a' || e.key === 'A')) setGenomeEra('ancient');
     else if (e.key === 'b' || e.key === 'B') setBordersOn(!bordersOn);
@@ -777,6 +925,23 @@ async function start() {
             const primaryGid = cell.focusId || 0;
             const g = primaryGid ? ethnoLayer.dataset.groups[primaryGid - 1] : null;
             tmpColor.set(g ? g[6] : '#b79be8');
+          } else if (mapMode === 'languages' && languages) {
+            const inInspected =
+              showLangCountryAreas &&
+              inspectedLangCountryId > 0 &&
+              cell.countryId === inspectedLangCountryId &&
+              languagesColorMode !== 'diversity';
+            let swatchHex = '';
+            if ((languagesColorMode === 'areas' || inInspected) && languagesAreaLayer) {
+              const { primaryIdx, secondaryIdx } = languagesAreaLayer.sampleAt(cell.lvl, cell.gx, cell.gy);
+              const local = resolveLocalSpokenLanguages(primaryIdx, secondaryIdx, languagesAreaLayer, languages)[0];
+              if (local) swatchHex = local.color;
+            }
+            if (!swatchHex) {
+              const rec = cell.countryId ? languages.getByCountryId(cell.countryId) : null;
+              swatchHex = getCountryLanguageHex(rec, languages, languagesColorMode);
+            }
+            tmpColor.set(swatchHex);
           } else {
             tmpColor.set(altitudeTintHex(biomes[cell.cover].color, cell.elevation));
           }
@@ -905,6 +1070,12 @@ async function start() {
         gnomadPop: hoverGnomadPop,
         countriesById: terrain.countriesById,
         ethnoLayer: mapMode === 'ethnicity' ? ethnoLayer : null,
+        languages: mapMode === 'languages' ? languages : null,
+        languagesColorMode,
+        languagesAreaLayer: mapMode === 'languages' ? languagesAreaLayer : null,
+        languagesAreaIndex: mapMode === 'languages' ? languagesAreaIndex : null,
+        inspectedLangCountryId,
+        showLangCountryAreas,
         genome,
         pointerPx,
         visible: pointerInside && !dragStart && !cam.inFlight && !cam.zoomingFast,
@@ -970,20 +1141,32 @@ async function start() {
   handleResize();
   rig.setPose();
 
-  const [loadedTerrain, loadedEthno, loadedGenome] = await Promise.all([
+  const [loadedTerrain, loadedEthno, loadedGenome, loadedLanguages, loadedLangRegions] = await Promise.all([
     createTerrain(scene),
     ethnoStore.loadLayer(ethnoLayerId),
     loadGenomeAtlas(),
+    loadLanguagesAtlas(),
+    loadLanguageRegionsLayer(),
   ]);
   terrain = loadedTerrain;
   ethnoLayer = loadedEthno;
   genome = loadedGenome;
+  languages = loadedLanguages;
+
+  // Bind Languages sub-national area layer to the dedicated hybrid Census Admin-1 + IMB 2026 pyramid
+  languagesAreaLayer = loadedLangRegions;
+  languagesAreaIndex = buildLanguageAreaIndex(languages, languagesAreaLayer);
+  terrain.bindLanguageAreaPresence(languagesAreaLayer, languagesAreaIndex);
 
   // Bind all Modern & Ancient cohorts to their real underlying Country & terrain surface elevation
   genome.bindTerrain(terrain);
   genomeSidebar.setData(genome);
   genomeSidebar.setEraMode(genomeEra);
   hud.setGenomeEraUi(genomeEra);
+  languagesSidebar.setData(languages);
+  languagesSidebar.setAreaIndex(languagesAreaIndex);
+  languagesSidebar.setShowCountryAreas(showLangCountryAreas);
+  languagesSidebar.setColorMode(languagesColorMode);
 
   genomeOverlay = createGenomeOverlay({
     scene,

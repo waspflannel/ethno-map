@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0612">
-  <meta name="description" content="Interactive 3D voxel ethno-map and terrain relief atlas powered by IMB Open Data (2026), ETH Zurich GeoEPR 2023 Beta, Native Land Digital, and Glottolog v5.4.">
+  <meta name="description" content="Interactive 3D voxel ethno-map, spoken languages atlas, and terrain relief powered by Unicode CLDR v49, Glottolog v5.4, IMB Open Data (2026), ETH Zurich GeoEPR 2023, and AADR v66.p1.">
   <meta property="og:title" content="World · Voxel Ethno-Atlas">
-  <meta property="og:description" content="Interactive 3D voxel ethno-map and terrain relief atlas powered by IMB Open Data (2026), ETH Zurich GeoEPR 2023 Beta, Native Land Digital, and Glottolog v5.4.">
+  <meta property="og:description" content="Interactive 3D voxel ethno-map, spoken languages atlas, and terrain relief powered by Unicode CLDR v49, Glottolog v5.4, IMB Open Data (2026), ETH Zurich GeoEPR 2023, and AADR v66.p1.">
   <title>World · Voxel Ethno-Atlas</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -66,6 +66,24 @@
         <path d="M8.5 16.8h7"/>
       </svg>
       <span class="rail-label">Genome</span>
+    </button>
+    <button
+      id="mode-languages"
+      class="rail-btn"
+      type="button"
+      aria-label="Languages map"
+      aria-pressed="false"
+      title="Languages map (4)"
+    >
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 6h9"/>
+        <path d="M8.5 4v2"/>
+        <path d="M11.5 6c-.6 3.2-2.7 5.8-6 7.5"/>
+        <path d="M6.2 9.2c1.2 1.7 3 3.2 5.3 4.3"/>
+        <path d="M13.5 19.5l3.2-8 3.3 8"/>
+        <path d="M14.6 16.8h4.3"/>
+      </svg>
+      <span class="rail-label">Lang</span>
     </button>
     <div id="rail-drawer-slot" class="rail-drawer-slot is-open">
       <div class="rail-drawer-slot-inner">
@@ -171,6 +189,75 @@
     </section>
   </aside>
 
+  <!-- Collapsible Spoken Languages Explorer Drawer -->
+  <aside id="languages-drawer" class="panel ui-chrome" aria-label="Spoken languages atlas explorer" aria-hidden="true" inert>
+    <div class="ethno-header">
+      <div class="ethno-title-group">
+        <h1 class="ethno-title">Languages</h1>
+        <p id="languages-summary" class="ethno-summary">Loading CLDR v49…</p>
+      </div>
+      <button id="languages-drawer-close" class="icon-btn" type="button" aria-label="Collapse languages panel" title="Collapse panel">×</button>
+    </div>
+
+    <section class="ethno-section languages-search-section" aria-label="Search spoken languages, families, and countries">
+      <div class="ethno-search-wrap">
+        <svg class="ethno-search-icon" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="9" cy="9" r="6"/>
+          <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
+        </svg>
+        <input id="languages-search" class="atlas-search-input" type="search" placeholder="Search language, family, country…" autocomplete="off" aria-label="Search spoken languages, families, and countries">
+        <button id="languages-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
+      </div>
+      <div id="languages-search-results" class="ethno-search-results" aria-hidden="true" inert></div>
+      <div id="languages-active-filter-wrap" class="collapsible" aria-hidden="true" inert>
+        <div class="collapsible-inner">
+          <div id="languages-active-filter" class="ethno-active-filter">
+            <span id="languages-active-filter-label"></span>
+            <button id="languages-active-filter-clear" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ethno-section" aria-label="Languages map view mode">
+      <h2 class="ethno-section-heading">View Mode</h2>
+      <div class="lang-mode-seg" role="group" aria-label="Languages view mode">
+        <button type="button" class="lang-mode-btn active" data-lang-color-mode="primary" aria-pressed="true" title="Primary spoken language per country (CLDR v49)">Primary</button>
+        <button type="button" class="lang-mode-btn" data-lang-color-mode="areas" aria-pressed="false" title="Sub-national spoken language areas (IMB 2026 + SIL ISO 639-3)">Areas</button>
+        <button type="button" class="lang-mode-btn" data-lang-color-mode="family" aria-pressed="false" title="Top-level language family (Glottolog v5.4)">Family</button>
+        <button type="button" class="lang-mode-btn" data-lang-color-mode="diversity" aria-pressed="false" title="Total living languages per country (Glottolog v5.4)">Diversity</button>
+      </div>
+    </section>
+
+    <div id="languages-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
+      <div class="collapsible-inner">
+        <section class="ethno-section ethno-inspector" aria-label="Selected country spoken languages">
+          <div class="ethno-row-head">
+            <h2 id="languages-inspector-title" class="ethno-section-heading">Country Languages</h2>
+            <button id="languages-inspector-clear" class="ethno-text-btn" type="button">Dismiss</button>
+          </div>
+          <p id="languages-inspector-head" class="ethno-inspector-meta"></p>
+          <button
+            id="languages-country-areas-toggle"
+            class="lang-areas-toggle active"
+            type="button"
+            aria-pressed="true"
+            hidden
+          >
+            <span class="lang-areas-dot" aria-hidden="true"></span>
+            <span id="languages-country-areas-label">Show regional areas inside country</span>
+          </button>
+          <div id="languages-inspector-list" class="ethno-inspector-list"></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="ethno-section ethno-legend-section" aria-label="Spoken languages legend">
+      <h2 id="languages-legend-heading" class="ethno-section-heading">Primary Languages · CLDR v49</h2>
+      <div id="languages-legend-list" class="ethno-legend-list"></div>
+    </section>
+  </aside>
+
   <div id="top-hud" class="ui-chrome">
     <div id="scale-bar" class="panel" aria-label="Atlas readout">
       <span id="voxel-scale"></span>
@@ -209,8 +296,12 @@
   <div id="sources-control" class="sources-control ui-chrome">
     <div id="sources-popover" class="panel sources-popover" role="dialog" aria-label="Dataset sources and notes" aria-hidden="true" inert>
       <div class="sources-group">
-        <div class="sources-label">Ethno-Map &amp; Languages</div>
+        <div class="sources-label">Ethno-Map</div>
         <p class="sources-copy">IMB Open Data (2026) · ETH Zurich GeoEPR 2023 · Glottolog v5.4 · Native Land Digital.</p>
+      </div>
+      <div class="sources-group">
+        <div class="sources-label">Spoken Languages · CLDR v49 + Census + IMB 2026</div>
+        <p class="sources-copy">Unicode CLDR v49 (territoryInfo &amp; English names), Glottolog v5.4 taxonomy and living language counts, and SIL ISO 639-3 macrolanguages combined with Natural Earth 10m Admin-1 census language boundaries and language-aggregated IMB Open Data (2026) regions.</p>
       </div>
       <div class="sources-group">
         <div class="sources-label">Genome Atlas · AADR v66.p1</div>

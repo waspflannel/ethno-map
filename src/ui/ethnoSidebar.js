@@ -39,10 +39,12 @@ export function createEthnoSidebar({
   onClearInspector,
   onViewInGenome,
   onGenomeDrawerToggle,
+  onLanguagesDrawerToggle,
 }) {
   const ethnoBtn = document.querySelector('#mode-ethnicity');
   const terrainBtn = document.querySelector('#mode-terrain');
   const genomeBtn = document.querySelector('#mode-genome');
+  const languagesBtn = document.querySelector('#mode-languages');
   const railIndicator = document.querySelector('#rail-indicator');
   const railDrawerSlot = document.querySelector('#rail-drawer-slot');
   const drawerToggleBtn = document.querySelector('#toggle-ethno-drawer');
@@ -61,6 +63,7 @@ export function createEthnoSidebar({
   let currentMode = 'ethnicity';
   let drawerOpen = true;
   let genomeDrawerOpen = true;
+  let languagesDrawerOpen = true;
   let activeLayerId = 'imb2026';
   let renderedLayerId = '';
   let currentDataset = null;
@@ -86,6 +89,7 @@ export function createEthnoSidebar({
     const targetBtn =
       currentMode === 'ethnicity' ? ethnoBtn :
       currentMode === 'genome' ? genomeBtn :
+      currentMode === 'languages' ? languagesBtn :
       terrainBtn;
     if (!targetBtn) return;
     const y = Math.max(0, targetBtn.offsetTop - 6);
@@ -161,8 +165,19 @@ export function createEthnoSidebar({
     });
   }
 
+  if (languagesBtn) {
+    languagesBtn.addEventListener('click', () => {
+      if (currentMode === 'languages') {
+        setLanguagesDrawerOpen(!languagesDrawerOpen);
+      } else {
+        onMapModeChange('languages');
+      }
+    });
+  }
+
   drawerToggleBtn.addEventListener('click', () => {
     if (currentMode === 'genome') setGenomeDrawerOpen(!genomeDrawerOpen);
+    else if (currentMode === 'languages') setLanguagesDrawerOpen(!languagesDrawerOpen);
     else setDrawerOpen(!drawerOpen);
   });
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
@@ -219,11 +234,21 @@ export function createEthnoSidebar({
     if (onGenomeDrawerToggle) onGenomeDrawerToggle(shouldShow);
   }
 
+  function setLanguagesDrawerOpen(open) {
+    languagesDrawerOpen = !!open;
+    const shouldShow = currentMode === 'languages' && languagesDrawerOpen;
+    if (currentMode === 'languages') {
+      syncDrawerToggleBtn(shouldShow, 'languages');
+    }
+    if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(shouldShow);
+  }
+
   function setMapMode(mode) {
     currentMode = mode;
     const isEthno = mode === 'ethnicity';
     const isTerrain = mode === 'terrain';
     const isGenome = mode === 'genome';
+    const isLanguages = mode === 'languages';
     ethnoBtn.classList.toggle('active', isEthno);
     ethnoBtn.setAttribute('aria-pressed', String(isEthno));
     terrainBtn.classList.toggle('active', isTerrain);
@@ -232,18 +257,29 @@ export function createEthnoSidebar({
       genomeBtn.classList.toggle('active', isGenome);
       genomeBtn.setAttribute('aria-pressed', String(isGenome));
     }
-    setOpenState(railDrawerSlot, isEthno || isGenome);
+    if (languagesBtn) {
+      languagesBtn.classList.toggle('active', isLanguages);
+      languagesBtn.setAttribute('aria-pressed', String(isLanguages));
+    }
+    setOpenState(railDrawerSlot, isEthno || isGenome || isLanguages);
     document.body.dataset.mapMode = mode;
     updateRailIndicator();
     if (isEthno) {
       setDrawerOpen(drawerOpen);
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
+      if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     } else if (isGenome) {
       setOpenState(drawerEl, false);
       setGenomeDrawerOpen(genomeDrawerOpen);
+      if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
+    } else if (isLanguages) {
+      setOpenState(drawerEl, false);
+      if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
+      setLanguagesDrawerOpen(languagesDrawerOpen);
     } else {
       setOpenState(drawerEl, false);
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
+      if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     }
   }
 
@@ -342,6 +378,7 @@ export function createEthnoSidebar({
     setMapMode,
     setDrawerOpen,
     setGenomeDrawerOpen,
+    setLanguagesDrawerOpen,
     setActiveLayer,
     setLoading,
     setFilter,

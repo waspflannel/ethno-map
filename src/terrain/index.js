@@ -23,6 +23,12 @@ import {
   doesSignatureMatchFilter,
   getPrimaryGroupId,
 } from '../ethno/ethnoLogic.js';
+import {
+  buildCountryLanguageRenderLuts,
+  buildLanguageAreaFilterLuts,
+  matchLanguageRegionCell,
+  scanCountryAreaPresence,
+} from '../languages/languagesLogic.js';
 
 const REGION_BUDGET = 84000;
 const DETAIL_BUDGET = 54000;
@@ -76,13 +82,29 @@ export async function createTerrain(scene) {
   const enclaveHost = detectEnclaves(levels[1] || levels[0], countriesById, countryIds);
   const partingField = createPartingField(levels, countriesById);
 
-  // Active ethno-map overlay state (null or disabled -> pure Terrain mode)
+  // Active ethno-map overlay state (null or disabled -> pure Terrain or Languages mode)
   let ethnoState = {
     enabled: false,
     layer: null,
     opacity: 0.82,
     blendMode: 'multiply',
     filter: { familyIdx: -1, groupId: 0 },
+  };
+  // Active languages-map overlay state (CLDR v49 + Glottolog v5.4 + IMB 2026 sub-national areas)
+  let languagesState = {
+    enabled: false,
+    dataset: null,
+    areaLayer: null,
+    areaIndex: null,
+    colorMode: 'primary', // 'primary' | 'areas' | 'family' | 'diversity'
+    opacity: 0.84,
+    filter: { langCode: '', familyName: '', diversityBand: '' },
+    inspectedCountryId: 0,
+    showCountryAreas: true,
+    colorLutLin: null,
+    matchLut: null,
+    hasFilter: false,
+    areaFilterLuts: null,
   };
   const tmpBlend = [0, 0, 0];
 
@@ -253,9 +275,23 @@ export async function createTerrain(scene) {
       const shade = 1 + relief * reliefScale;
 
       const ethnoActive = ethnoState.enabled && !!ethnoState.layer;
+      const languagesActive = !ethnoActive && languagesState.enabled && !!languagesState.colorLutLin;
+      const hasLangArea = languagesActive && !!languagesState.areaLayer && !!languagesState.areaIndex;
+      const inInspectedLangCountry =
+        hasLangArea &&
+        languagesState.showCountryAreas &&
+        languagesState.inspectedCountryId > 0 &&
+        countryId === languagesState.inspectedCountryId &&
+        languagesState.colorMode !== 'diversity';
+      const useLangAreasColor = hasLangArea && (languagesState.colorMode === 'areas' || inInspectedLangCountry);
+      const useLangAreaFilter = hasLangArea && !!languagesState.areaFilterLuts;
+      const sampleLangArea = useLangAreasColor || useLangAreaFilter;
+
       let ethnoSigId = 0;
       let ethnoPrimaryGid = 0;
       let ethnoOverlap = 0;
+      let langAreaPrimaryIdx = 0;
+      let langAreaSecondaryIdx = 0;
 
       if (ethnoActive) {
         const layer = ethnoState.layer;
@@ -272,6 +308,23 @@ export async function createTerrain(scene) {
           ethnoSigId = dec.sigId;
           ethnoOverlap = dec.overlapCount;
           ethnoPrimaryGid = getPrimaryGroupId(ethnoSigId, layer.dataset);
+        }
+      } else if (sampleLangArea) {
+        const layer = languagesState.areaLayer;
+        const shift = lvl > layer.maxLevel ? lvl - layer.maxLevel : 0;
+        const el = lvl > layer.maxLevel ? layer.maxLevel : lvl;
+        const eW = layer.levelW[el];
+        const eH = layer.levelH[el];
+        const eData = layer.levelData[el];
+        const ex0 = x >> shift;
+        const ey0 = y >> shift;
+        if (ey0 >= 0 && ey0 < eH) {
+          const aIdx = (ey0 * eW + (ex0 % eW)) << 2;
+          const r = eData[aIdx];
+          const g = eData[aIdx + 1];
+          const b = eData[aIdx + 2];
+          langAreaPrimaryIdx = (r << 4) | (g >>> 4);
+          langAreaSecondaryIdx = ((g & 0x0f) << 8) | b;
         }
       }
 
@@ -341,6 +394,36 @@ export async function createTerrain(scene) {
         if (northDraw && nCid > 0 && nCid !== countryId) landMask |= 4;
         if (southDraw && sCid > 0 && sCid !== countryId) landMask |= 8;
 
+        // Add internal sub-national language boundary seams in Areas mode (when zoomed in or inside inspected country)
+        if (useLangAreasColor && langAreaPrimaryIdx > 0 && (inInspectedLangCountry || lvl >= 1)) {
+          const layer = languagesState.areaLayer;
+          const areaIdx = languagesState.areaIndex;
+          const boundaryLut = languagesState.colorMode === 'family'
+            ? areaIdx.langFamilyBoundaryId
+            : areaIdx.langBoundaryId;
+          const primaryKey = boundaryLut[langAreaPrimaryIdx];
+          if (primaryKey > 0) {
+            const shift = lvl > layer.maxLevel ? lvl - layer.maxLevel : 0;
+            const el = lvl > layer.maxLevel ? layer.maxLevel : lvl;
+            const eW = layer.levelW[el];
+            const eH = layer.levelH[el];
+            const eData = layer.levelData[el];
+            const sampleLangKey = (nx, ny) => {
+              if (ny < 0 || ny >= H) return 0;
+              const ey = ny >> shift;
+              if (ey < 0 || ey >= eH) return 0;
+              const ex = (nx >> shift) % eW;
+              const idx = (ey * eW + ex) << 2;
+              const pIdx = (eData[idx] << 4) | (eData[idx + 1] >>> 4);
+              return pIdx > 0 ? boundaryLut[pIdx] : 0;
+            };
+            if (westDraw && wCid === countryId && sampleLangKey(wx, y) !== primaryKey) landMask |= 1;
+            if (eastDraw && eCid === countryId && sampleLangKey(ex, y) !== primaryKey) landMask |= 2;
+            if (northDraw && nCid === countryId && sampleLangKey(x, y - 1) !== primaryKey) landMask |= 4;
+            if (southDraw && sCid === countryId && sampleLangKey(x, y + 1) !== primaryKey) landMask |= 8;
+          }
+        }
+
         if (!southDraw || sCid !== countryId) {
           if ((southDraw && sCid > 0 && sCid !== countryId) || !hasSouth) {
             southPerim = 1;
@@ -400,6 +483,101 @@ export async function createTerrain(scene) {
           cg = (cg * 0.25 + lum * 0.75 * 0.72) * dim;
           cb = (cb * 0.25 + lum * 0.75 * 0.92) * dim;
         }
+      } else if (languagesActive) {
+        const match = countryId > 0 ? languagesState.matchLut[countryId] : 3;
+        if (useLangAreaFilter) {
+          const af = languagesState.areaFilterLuts;
+          const localMatch = matchLanguageRegionCell(langAreaPrimaryIdx, langAreaSecondaryIdx, af.langMatchLut);
+          const countryHasLocal = countryId > 0 && af.countryHasLocalMatch[countryId] === 1;
+
+          if (localMatch > 0) {
+            let lr, lg, lb;
+            if (languagesState.filter.familyName && useLangAreasColor && langAreaPrimaryIdx > 0) {
+              const gOff = langAreaPrimaryIdx * 3;
+              const lut = languagesState.colorMode === 'areas'
+                ? languagesState.areaIndex.langAreaColorLin
+                : languagesState.areaIndex.langFamilyColorLin;
+              lr = lut[gOff] * shade;
+              lg = lut[gOff + 1] * shade;
+              lb = lut[gOff + 2] * shade;
+            } else {
+              lr = af.filterColorLin[0] * shade;
+              lg = af.filterColorLin[1] * shade;
+              lb = af.filterColorLin[2] * shade;
+            }
+            const alpha = localMatch === 2 ? languagesState.opacity : languagesState.opacity * 0.78;
+            const boost = localMatch === 2 ? 1.18 : 0.94;
+            blendEthnoColorLinear(cr, cg, cb, lr, lg, lb, alpha, 'multiply', tmpBlend);
+            cr = tmpBlend[0] * boost;
+            cg = tmpBlend[1] * boost;
+            cb = tmpBlend[2] * boost;
+          } else if (countryId > 0 && match > 0 && match !== 3 && !countryHasLocal) {
+            // Country speaks this language per CLDR without a dedicated sub-national region polygon:
+            // render soft secondary country wash
+            const lOff = countryId * 3;
+            const lr = languagesState.colorLutLin[lOff] * shade;
+            const lg = languagesState.colorLutLin[lOff + 1] * shade;
+            const lb = languagesState.colorLutLin[lOff + 2] * shade;
+            blendEthnoColorLinear(cr, cg, cb, lr, lg, lb, languagesState.opacity * 0.56, 'multiply', tmpBlend);
+            cr = tmpBlend[0] * 0.84;
+            cg = tmpBlend[1] * 0.84;
+            cb = tmpBlend[2] * 0.84;
+          } else {
+            const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+            cr = (cr * 0.20 + lum * 0.80 * 0.78) * 0.28;
+            cg = (cg * 0.20 + lum * 0.80 * 0.68) * 0.28;
+            cb = (cb * 0.20 + lum * 0.80 * 0.90) * 0.28;
+          }
+        } else if (useLangAreasColor && langAreaPrimaryIdx > 0) {
+          const areaIdx = languagesState.areaIndex;
+          const lut = languagesState.colorMode === 'family'
+            ? areaIdx.langFamilyColorLin
+            : areaIdx.langAreaColorLin;
+          const gOff = langAreaPrimaryIdx * 3;
+          const lr = lut[gOff] * shade;
+          const lg = lut[gOff + 1] * shade;
+          const lb = lut[gOff + 2] * shade;
+          blendEthnoColorLinear(cr, cg, cb, lr, lg, lb, languagesState.opacity, 'multiply', tmpBlend);
+          const lift = inInspectedLangCountry && languagesState.colorMode !== 'areas' ? 1.08 : 1.0;
+          cr = tmpBlend[0] * lift;
+          cg = tmpBlend[1] * lift;
+          cb = tmpBlend[2] * lift;
+        } else if (countryId > 0 && match !== 3) {
+          const lOff = countryId * 3;
+          const lr = languagesState.colorLutLin[lOff] * shade;
+          const lg = languagesState.colorLutLin[lOff + 1] * shade;
+          const lb = languagesState.colorLutLin[lOff + 2] * shade;
+          const blendAlpha = languagesState.hasFilter && match === 1
+            ? languagesState.opacity * 0.68
+            : (useLangAreasColor ? languagesState.opacity * 0.62 : languagesState.opacity);
+          blendEthnoColorLinear(cr, cg, cb, lr, lg, lb, blendAlpha, 'multiply', tmpBlend);
+          cr = tmpBlend[0];
+          cg = tmpBlend[1];
+          cb = tmpBlend[2];
+          if (languagesState.hasFilter) {
+            if (match === 2) {
+              cr *= 1.18;
+              cg *= 1.18;
+              cb *= 1.18;
+            } else if (match === 1) {
+              cr *= 0.86;
+              cg *= 0.86;
+              cb *= 0.86;
+            } else {
+              const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+              cr = (cr * 0.20 + lum * 0.80 * 0.78) * 0.28;
+              cg = (cg * 0.20 + lum * 0.80 * 0.68) * 0.28;
+              cb = (cb * 0.20 + lum * 0.80 * 0.90) * 0.28;
+            }
+          }
+        } else {
+          // Uninhabited / unmapped territory (e.g. Antarctica, Heard & McDonald Islands)
+          const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+          const dim = languagesState.hasFilter ? 0.24 : 0.44;
+          cr = (cr * 0.25 + lum * 0.75 * 0.80) * dim;
+          cg = (cg * 0.25 + lum * 0.75 * 0.72) * dim;
+          cb = (cb * 0.25 + lum * 0.75 * 0.92) * dim;
+        }
       } else if (countryId > 0 && elevation > 26) {
         const aw = alpineWeightLut[elevation];
         const at = ALPINE_COUNTRY_TINT[countryColorIdx[countryId]];
@@ -412,10 +590,13 @@ export async function createTerrain(scene) {
       colOut[o3 + 1] = cg;
       colOut[o3 + 2] = cb;
 
+      const hasOverlapHatch =
+        (ethnoActive && ethnoOverlap >= 2) ||
+        (useLangAreasColor && !useLangAreaFilter && langAreaSecondaryIdx > 0);
       bOut[o4] = ethnoActive ? ethnoPrimaryGid : countryId;
       bOut[o4 + 1] = landMask;
       bOut[o4 + 2] = southPerim;
-      bOut[o4 + 3] = (landMask > 0 ? 1 : 0) + (ethnoActive && ethnoOverlap >= 2 ? 2 : 0);
+      bOut[o4 + 3] = (landMask > 0 ? 1 : 0) + (hasOverlapHatch ? 2 : 0);
       n++;
     }
 
@@ -1098,15 +1279,7 @@ export async function createTerrain(scene) {
     });
   }
 
-  function setEthnoState(next) {
-    ethnoState = {
-      ...ethnoState,
-      ...next,
-    };
-    const activeLayer = ethnoState.enabled && ethnoState.layer ? ethnoState.layer : null;
-    shared.uEthnoMode.value = activeLayer ? 1 : 0;
-    partingField.setEthnoLayer(activeLayer);
-
+  function refreshAllLevels() {
     // Immediately re-tint static Level 0 geometry (shared across wrapped twin meshes)
     const info0 = levelInfos[0];
     fillGeometry(
@@ -1131,12 +1304,67 @@ export async function createTerrain(scene) {
     }
   }
 
+  function setEthnoState(next, refresh = true) {
+    ethnoState = {
+      ...ethnoState,
+      ...next,
+    };
+    const activeLayer = ethnoState.enabled && ethnoState.layer ? ethnoState.layer : null;
+    shared.uEthnoMode.value = activeLayer ? 1 : 0;
+    partingField.setEthnoLayer(activeLayer);
+    if (refresh) refreshAllLevels();
+  }
+
+  function bindLanguageAreaPresence(areaLayer, areaIndex) {
+    if (!areaLayer || !areaIndex || areaIndex.presenceReady) return;
+    const scanLvl = Math.min(2, MAX_LEVEL, areaLayer.maxLevel);
+    scanCountryAreaPresence(areaIndex, levelData[scanLvl], levelW[scanLvl], levelH[scanLvl], areaLayer, scanLvl);
+  }
+
+  function setLanguagesState(next) {
+    languagesState = {
+      ...languagesState,
+      ...next,
+    };
+    if (languagesState.areaLayer && languagesState.areaIndex && !languagesState.areaIndex.presenceReady) {
+      bindLanguageAreaPresence(languagesState.areaLayer, languagesState.areaIndex);
+    }
+    if (languagesState.enabled && languagesState.dataset) {
+      const { colorLutLin, matchLut, hasFilter } = buildCountryLanguageRenderLuts(
+        languagesState.dataset,
+        languagesState.colorMode,
+        languagesState.filter,
+        MAX_COUNTRIES,
+      );
+      languagesState.colorLutLin = colorLutLin;
+      languagesState.matchLut = matchLut;
+      languagesState.hasFilter = hasFilter;
+      languagesState.areaFilterLuts =
+        languagesState.areaLayer && languagesState.areaIndex
+          ? buildLanguageAreaFilterLuts(
+            languagesState.dataset,
+            languagesState.areaIndex,
+            languagesState.filter,
+            MAX_COUNTRIES,
+          )
+          : null;
+    } else {
+      languagesState.colorLutLin = null;
+      languagesState.matchLut = null;
+      languagesState.hasFilter = false;
+      languagesState.areaFilterLuts = null;
+    }
+    refreshAllLevels();
+  }
+
   return {
     update,
     shiftHorizontal,
     pickRay,
     prewarm,
     setEthnoState,
+    setLanguagesState,
+    bindLanguageAreaPresence,
     setGenomeMorph,
     checkLandAt,
     sampleSurfaceAt,
