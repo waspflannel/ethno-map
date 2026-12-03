@@ -32,12 +32,11 @@ function replayAnim(el, className) {
 }
 
 export function createEthnoSidebar({
+  inspectorPanel,
   onMapModeChange,
   onLayerChange,
   onFilterChange,
   onSelectSearchGroup,
-  onClearInspector,
-  onViewInGenome,
   onGenomeDrawerToggle,
   onLanguagesDrawerToggle,
 }) {
@@ -54,11 +53,8 @@ export function createEthnoSidebar({
   const layerListEl = document.querySelector('#ethno-layer-list');
   const loadingWrapEl = document.querySelector('#ethno-loading-wrap');
   const loadingBannerEl = document.querySelector('#ethno-loading');
-  const inspectorWrapEl = document.querySelector('#ethno-inspector-wrap');
   const inspectorHeadEl = document.querySelector('#ethno-inspector-head');
   const inspectorListEl = document.querySelector('#ethno-inspector-list');
-  const inspectorGenomeLinkEl = document.querySelector('#ethno-genome-link');
-  const inspectorClearBtn = document.querySelector('#ethno-inspector-clear');
 
   let currentMode = 'ethnicity';
   let drawerOpen = true;
@@ -182,10 +178,6 @@ export function createEthnoSidebar({
   });
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
 
-  inspectorClearBtn.addEventListener('click', () => {
-    onClearInspector();
-  });
-
   inspectorListEl.addEventListener('click', e => {
     const btn = e.target.closest('button[data-focus-gid]');
     if (!btn) return;
@@ -198,13 +190,12 @@ export function createEthnoSidebar({
     }
   });
 
-  if (inspectorGenomeLinkEl) {
-    inspectorGenomeLinkEl.addEventListener('click', e => {
-      const btn = e.target.closest('button[data-genome-pop-idx]');
-      if (!btn) return;
-      const idx = Number(btn.dataset.genomePopIdx);
-      if (Number.isInteger(idx) && onViewInGenome) onViewInGenome(idx);
-    });
+  function syncBodyDrawerClass() {
+    const anyOpen =
+      (currentMode === 'ethnicity' && drawerOpen) ||
+      (currentMode === 'genome' && genomeDrawerOpen) ||
+      (currentMode === 'languages' && languagesDrawerOpen);
+    document.body.classList.toggle('drawer-open', anyOpen);
   }
 
   function syncDrawerToggleBtn(isOpen, label) {
@@ -220,6 +211,7 @@ export function createEthnoSidebar({
     if (currentMode === 'ethnicity') {
       syncDrawerToggleBtn(shouldShow, 'ethno');
     }
+    syncBodyDrawerClass();
     if (shouldShow) {
       requestAnimationFrame(() => updateLayerIndicator());
     }
@@ -232,6 +224,7 @@ export function createEthnoSidebar({
       syncDrawerToggleBtn(shouldShow, 'genome');
     }
     if (onGenomeDrawerToggle) onGenomeDrawerToggle(shouldShow);
+    syncBodyDrawerClass();
   }
 
   function setLanguagesDrawerOpen(open) {
@@ -241,6 +234,7 @@ export function createEthnoSidebar({
       syncDrawerToggleBtn(shouldShow, 'languages');
     }
     if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(shouldShow);
+    syncBodyDrawerClass();
   }
 
   function setMapMode(mode) {
@@ -281,6 +275,7 @@ export function createEthnoSidebar({
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
       if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     }
+    syncBodyDrawerClass();
   }
 
   function setActiveLayer(layerId, dataset) {
@@ -314,16 +309,15 @@ export function createEthnoSidebar({
 
   function setInspectedCell(info) {
     if (!info || !info.groups || info.groups.length === 0) {
-      setOpenState(inspectorWrapEl, false);
-      if (inspectorGenomeLinkEl) inspectorGenomeLinkEl.hidden = true;
+      if (inspectorPanel) inspectorPanel.hide('ethnicity');
       return;
     }
-    const { countryName, elevation, groups, nearestGenome } = info;
+    const { countryName, elevation, groups } = info;
     const isIndigenous = !!currentDataset?.meta?.isIndigenous;
     const unit = isIndigenous ? (groups.length === 1 ? 'territory' : 'overlapping territories') : (groups.length === 1 ? 'group' : 'overlapping groups');
     const countText = `${groups.length} ${unit}`;
     const elevText = typeof elevation === 'number' ? fmtElev(elevation) : '';
-    const locMeta = [countryName, elevText, countText].filter(Boolean).join(' · ');
+    const locMeta = [elevText, countText].filter(Boolean).join(' · ');
     inspectorHeadEl.textContent = locMeta;
 
     inspectorListEl.innerHTML = groups.map((g, idx) => {
@@ -353,25 +347,14 @@ export function createEthnoSidebar({
       `;
     }).join('');
 
-    if (inspectorGenomeLinkEl) {
-      if (nearestGenome && nearestGenome.pop) {
-        const { pop, idx, km } = nearestGenome;
-        const distStr = km < 100 ? `${Math.round(km)} km` : `${Math.round(km / 10) * 10} km`;
-        inspectorGenomeLinkEl.innerHTML = `
-          <button type="button" class="ethno-genome-link-btn" data-genome-pop-idx="${idx}" title="Inspect ${escapeHtml(pop.fullName)} in Genome Atlas">
-            <span class="ethno-swatch" style="--sw:${pop.color}"></span>
-            <span class="ethno-genome-link-text">
-              <span class="ethno-genome-link-title">Nearest genome: ${escapeHtml(pop.fullName)}</span>
-              <span class="ethno-genome-link-meta">${escapeHtml(pop.id)} · ${distStr} away · View in Genome →</span>
-            </span>
-          </button>
-        `;
-        inspectorGenomeLinkEl.hidden = false;
-      } else {
-        inspectorGenomeLinkEl.hidden = true;
-      }
+    if (inspectorPanel) {
+      const layerTitle = currentDataset?.meta?.shortTitle || currentDataset?.meta?.title || 'Ethno-Map';
+      inspectorPanel.showMode('ethnicity', {
+        kicker: `${layerTitle} · Location`,
+        title: countryName || groups[0].name,
+        swatch: groups[0].color,
+      });
     }
-    setOpenState(inspectorWrapEl, true);
   }
 
   return {

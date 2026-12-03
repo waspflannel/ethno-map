@@ -29,11 +29,10 @@ function fmtLatLon(lat, lon) {
 }
 
 export function createGenomeSidebar({
+  inspectorPanel,
   onSelectPopulation,
   onSelectCrossPopulation,
-  onLocateOnMap,
   onFilterRegion,
-  onClearSelection,
   onCloseDrawer,
 }) {
   const drawerEl = document.querySelector('#genome-drawer');
@@ -47,9 +46,7 @@ export function createGenomeSidebar({
   const filterWrapEl = document.querySelector('#genome-active-filter-wrap');
   const filterLabelEl = document.querySelector('#genome-active-filter-label');
   const filterClearBtn = document.querySelector('#genome-active-filter-clear');
-  const inspectorWrapEl = document.querySelector('#genome-inspector-wrap');
   const inspectorBodyEl = document.querySelector('#genome-inspector-body');
-  const inspectorClearBtn = document.querySelector('#genome-inspector-clear');
   const regionListEl = document.querySelector('#genome-region-list');
 
   let genomeData = null;
@@ -163,19 +160,8 @@ export function createGenomeSidebar({
       if (onFilterRegion) onFilterRegion(-1);
     });
   }
-  if (inspectorClearBtn) {
-    inspectorClearBtn.addEventListener('click', () => {
-      if (onClearSelection) onClearSelection();
-    });
-  }
   if (inspectorBodyEl) {
     inspectorBodyEl.addEventListener('click', e => {
-      const locBtn = e.target.closest('button[data-locate-pop]');
-      if (locBtn) {
-        const idx = Number(locBtn.dataset.locatePop);
-        if (Number.isInteger(idx) && onLocateOnMap) onLocateOnMap(idx);
-        return;
-      }
       const neighborBtn = e.target.closest('button[data-neighbor-pop]');
       if (neighborBtn) {
         const idx = Number(neighborBtn.dataset.neighborPop);
@@ -247,7 +233,7 @@ export function createGenomeSidebar({
     eraMode = nextEra === 'ancient' ? 'ancient' : 'modern';
     selectedPopIdx = -1;
     filterRegIdx = -1;
-    setOpenState(inspectorWrapEl, false);
+    if (inspectorPanel) inspectorPanel.hide('genome');
     setOpenState(filterWrapEl, false);
     setSearchResultsOpen(false);
     if (searchInput && searchInput.value) {
@@ -277,7 +263,7 @@ export function createGenomeSidebar({
   function setSelectedPopulation(popIdx) {
     selectedPopIdx = Number.isInteger(popIdx) ? popIdx : -1;
     if (selectedPopIdx < 0 || !genomeData || !inspectorBodyEl) {
-      setOpenState(inspectorWrapEl, false);
+      if (inspectorPanel) inspectorPanel.hide('genome');
       return;
     }
     const layer = genomeData.getLayer(eraMode);
@@ -285,7 +271,7 @@ export function createGenomeSidebar({
     const otherLayer = genomeData.getLayer(otherEra);
     const pop = layer.populations[selectedPopIdx];
     if (!pop) {
-      setOpenState(inspectorWrapEl, false);
+      if (inspectorPanel) inspectorPanel.hide('genome');
       return;
     }
 
@@ -308,10 +294,6 @@ export function createGenomeSidebar({
 
     inspectorBodyEl.innerHTML = `
       <div class="genome-pop-card">
-        <div class="ethno-inspect-top">
-          <span class="ethno-swatch" style="--sw:${pop.color}"></span>
-          <span class="ethno-inspect-name">${escapeHtml(pop.fullName)}</span>
-        </div>
         <div class="ethno-inspect-meta">${escapeHtml(metaParts.join(' · '))}</div>
         ${isAncient ? `
           <div class="genome-pop-coords">
@@ -342,14 +324,6 @@ export function createGenomeSidebar({
           <b>${escapeHtml(fmtLatLon(pop.lat, pop.lon))}</b>
         </div>
         ${pop.diaspora ? `<p class="genome-diaspora-note">Diaspora cohort sampled outside its ancestral genetic cluster — follow the arcs to its ancestral origin.</p>` : ''}
-        <button type="button" class="genome-locate-btn" data-locate-pop="${selectedPopIdx}">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 5.5L10.5 3.5L15 7L20 5V16.5L14 19L9.5 16L4 18.5V5.5Z"/>
-            <path d="M10.5 3.5V16"/>
-            <path d="M15 7V18.6"/>
-          </svg>
-          <span>Inspect Ethnic Groups Here</span>
-        </button>
         ${relatives.length > 0 ? `
           <div class="genome-neighbors">
             <span class="genome-neighbors-label">${isAncient ? 'Closest ancient relatives (arcs)' : 'Closest modern relatives (arcs)'}</span>
@@ -396,7 +370,13 @@ export function createGenomeSidebar({
         ` : ''}
       </div>
     `;
-    setOpenState(inspectorWrapEl, true);
+    if (inspectorPanel) {
+      inspectorPanel.showMode('genome', {
+        kicker: isAncient ? 'Genome · Ancient Cohort' : 'Genome · Modern Cohort',
+        title: pop.fullName,
+        swatch: pop.color,
+      });
+    }
   }
 
   return {

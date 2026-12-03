@@ -10,6 +10,7 @@ import {
   countryHasAreaForLanguage,
   formatOfficialStatus,
   formatSpeakerPercent,
+  getCountryLanguageHex,
   searchLanguagesAtlas,
 } from '../languages/languagesLogic.js';
 
@@ -29,11 +30,11 @@ function setOpenState(el, open) {
 }
 
 export function createLanguagesSidebar({
+  inspectorPanel,
   onColorModeChange,
   onFilterChange,
   onSelectCountry,
   onToggleCountryAreas,
-  onClearInspector,
   onCloseDrawer,
 }) {
   const drawerEl = document.querySelector('#languages-drawer');
@@ -47,13 +48,10 @@ export function createLanguagesSidebar({
   const filterWrapEl = document.querySelector('#languages-active-filter-wrap');
   const filterLabelEl = document.querySelector('#languages-active-filter-label');
   const filterClearBtn = document.querySelector('#languages-active-filter-clear');
-  const inspectorWrapEl = document.querySelector('#languages-inspector-wrap');
-  const inspectorTitleEl = document.querySelector('#languages-inspector-title');
   const inspectorHeadEl = document.querySelector('#languages-inspector-head');
   const countryAreasBtn = document.querySelector('#languages-country-areas-toggle');
   const countryAreasLabelEl = document.querySelector('#languages-country-areas-label');
   const inspectorListEl = document.querySelector('#languages-inspector-list');
-  const inspectorClearBtn = document.querySelector('#languages-inspector-clear');
   const legendHeadingEl = document.querySelector('#languages-legend-heading');
   const legendListEl = document.querySelector('#languages-legend-list');
 
@@ -188,12 +186,6 @@ export function createLanguagesSidebar({
   if (filterClearBtn) {
     filterClearBtn.addEventListener('click', () => {
       if (onFilterChange) onFilterChange({ langCode: '', familyName: '', diversityBand: '' });
-    });
-  }
-
-  if (inspectorClearBtn) {
-    inspectorClearBtn.addEventListener('click', () => {
-      if (onClearInspector) onClearInspector();
     });
   }
 
@@ -371,17 +363,14 @@ export function createLanguagesSidebar({
   }
 
   function renderInspector() {
-    if (!inspectorWrapEl || !inspectorListEl || !inspectorHeadEl || !dataset) return;
+    if (!inspectorListEl || !inspectorHeadEl || !dataset) return;
     if (!inspectedCountry) {
       renderCountryAreasToggle();
-      setOpenState(inspectorWrapEl, false);
+      if (inspectorPanel) inspectorPanel.hide('languages');
       return;
     }
 
     const c = inspectedCountry;
-    if (inspectorTitleEl) {
-      inspectorTitleEl.textContent = c.name;
-    }
     const livingText = c.totalLivingLanguages > 0
       ? `${c.totalLivingLanguages.toLocaleString()} living ${c.totalLivingLanguages === 1 ? 'language' : 'languages'}`
       : 'No permanent population';
@@ -392,9 +381,17 @@ export function createLanguagesSidebar({
 
     renderCountryAreasToggle();
 
+    const countrySwatch = getCountryLanguageHex(c, dataset, colorMode);
+
     if (!c.languages || c.languages.length === 0) {
       inspectorListEl.innerHTML = '<div class="ethno-empty">No permanent spoken language records in CLDR v49.</div>';
-      setOpenState(inspectorWrapEl, true);
+      if (inspectorPanel) {
+        inspectorPanel.showMode('languages', {
+          kicker: 'Languages · Country',
+          title: c.name,
+          swatch: countrySwatch,
+        });
+      }
       return;
     }
 
@@ -435,7 +432,13 @@ export function createLanguagesSidebar({
       `;
     }).join('');
 
-    setOpenState(inspectorWrapEl, true);
+    if (inspectorPanel) {
+      inspectorPanel.showMode('languages', {
+        kicker: 'Languages · Country',
+        title: c.name,
+        swatch: countrySwatch,
+      });
+    }
   }
 
   function setData(nextDataset) {

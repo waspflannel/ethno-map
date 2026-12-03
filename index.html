@@ -125,20 +125,6 @@
       <h2 class="ethno-section-heading">Dataset Layer</h2>
       <div id="ethno-layer-list" class="ethno-layer-list"></div>
     </section>
-
-    <div id="ethno-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
-      <div class="collapsible-inner">
-        <section id="ethno-inspector" class="ethno-section ethno-inspector" aria-label="Selected location groups">
-          <div class="ethno-row-head">
-            <h2 class="ethno-section-heading">Location Inspector</h2>
-            <button id="ethno-inspector-clear" class="ethno-text-btn" type="button">Dismiss</button>
-          </div>
-          <p id="ethno-inspector-head" class="ethno-inspector-meta"></p>
-          <div id="ethno-inspector-list" class="ethno-inspector-list"></div>
-          <div id="ethno-genome-link" class="ethno-genome-link" hidden></div>
-        </section>
-      </div>
-    </div>
   </aside>
 
   <!-- Collapsible Genome Atlas Explorer Drawer -->
@@ -170,18 +156,6 @@
         </div>
       </div>
     </section>
-
-    <div id="genome-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
-      <div class="collapsible-inner">
-        <section class="ethno-section ethno-inspector" aria-label="Selected population cohort">
-          <div class="ethno-row-head">
-            <h2 class="ethno-section-heading">Population Cohort</h2>
-            <button id="genome-inspector-clear" class="ethno-text-btn" type="button">Dismiss</button>
-          </div>
-          <div id="genome-inspector-body"></div>
-        </section>
-      </div>
-    </div>
 
     <section class="ethno-section ethno-legend-section" aria-label="Genetic super-regions and eras">
       <h2 id="genome-region-heading" class="ethno-section-heading">Super-Regions · AADR v66.p1</h2>
@@ -223,39 +197,64 @@
       <h2 class="ethno-section-heading">View Mode</h2>
       <div class="lang-mode-seg" role="group" aria-label="Languages view mode">
         <button type="button" class="lang-mode-btn active" data-lang-color-mode="primary" aria-pressed="true" title="Primary spoken language per country (CLDR v49)">Primary</button>
-        <button type="button" class="lang-mode-btn" data-lang-color-mode="areas" aria-pressed="false" title="Sub-national spoken language areas (IMB 2026 + SIL ISO 639-3)">Areas</button>
+        <button type="button" class="lang-mode-btn" data-lang-color-mode="areas" aria-pressed="false" title="Sub-national spoken language areas (Census Admin-1 + IMB 2026)">Areas</button>
         <button type="button" class="lang-mode-btn" data-lang-color-mode="family" aria-pressed="false" title="Top-level language family (Glottolog v5.4)">Family</button>
         <button type="button" class="lang-mode-btn" data-lang-color-mode="diversity" aria-pressed="false" title="Total living languages per country (Glottolog v5.4)">Diversity</button>
       </div>
     </section>
 
-    <div id="languages-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
-      <div class="collapsible-inner">
-        <section class="ethno-section ethno-inspector" aria-label="Selected country spoken languages">
-          <div class="ethno-row-head">
-            <h2 id="languages-inspector-title" class="ethno-section-heading">Country Languages</h2>
-            <button id="languages-inspector-clear" class="ethno-text-btn" type="button">Dismiss</button>
-          </div>
-          <p id="languages-inspector-head" class="ethno-inspector-meta"></p>
-          <button
-            id="languages-country-areas-toggle"
-            class="lang-areas-toggle active"
-            type="button"
-            aria-pressed="true"
-            hidden
-          >
-            <span class="lang-areas-dot" aria-hidden="true"></span>
-            <span id="languages-country-areas-label">Show regional areas inside country</span>
-          </button>
-          <div id="languages-inspector-list" class="ethno-inspector-list"></div>
-        </section>
-      </div>
-    </div>
-
     <section class="ethno-section ethno-legend-section" aria-label="Spoken languages legend">
       <h2 id="languages-legend-heading" class="ethno-section-heading">Primary Languages · CLDR v49</h2>
       <div id="languages-legend-list" class="ethno-legend-list"></div>
     </section>
+  </aside>
+
+  <!-- 3rd-Column Context Inspector Panel (slides out from the active drawer on country/cohort click) -->
+  <aside id="inspector-drawer" class="panel ui-chrome" aria-label="Selection inspector" aria-hidden="true" inert>
+    <div class="ethno-header inspector-header">
+      <div class="ethno-title-group">
+        <p id="inspector-kicker" class="inspector-kicker"></p>
+        <div class="inspector-title-row">
+          <span id="inspector-title-swatch" class="ethno-swatch" hidden></span>
+          <h2 id="inspector-title" class="ethno-title">Inspector</h2>
+        </div>
+      </div>
+      <button id="inspector-drawer-close" class="icon-btn" type="button" aria-label="Close inspector" title="Close inspector (Esc)">×</button>
+    </div>
+
+    <div id="inspector-drawer-body" class="inspector-body">
+      <!-- Ethno-Map selection view -->
+      <section id="inspector-view-ethno" class="inspector-view" aria-label="Selected location ethnic groups" hidden>
+        <p id="ethno-inspector-head" class="ethno-inspector-meta"></p>
+        <div id="ethno-inspector-list" class="ethno-inspector-list"></div>
+      </section>
+
+      <!-- Languages selection view -->
+      <section id="inspector-view-languages" class="inspector-view" aria-label="Selected country spoken languages" hidden>
+        <p id="languages-inspector-head" class="ethno-inspector-meta"></p>
+        <button
+          id="languages-country-areas-toggle"
+          class="lang-areas-toggle active"
+          type="button"
+          aria-pressed="true"
+          hidden
+        >
+          <span class="lang-areas-dot" aria-hidden="true"></span>
+          <span id="languages-country-areas-label">Show regional areas inside country</span>
+        </button>
+        <div id="languages-inspector-list" class="ethno-inspector-list"></div>
+      </section>
+
+      <!-- Genome selection view -->
+      <section id="inspector-view-genome" class="inspector-view" aria-label="Selected population cohort" hidden>
+        <div id="genome-inspector-body"></div>
+      </section>
+
+      <!-- Terrain selection view -->
+      <section id="inspector-view-terrain" class="inspector-view" aria-label="Selected country terrain details" hidden>
+        <div id="terrain-inspector-body"></div>
+      </section>
+    </div>
   </aside>
 
   <div id="top-hud" class="ui-chrome">
