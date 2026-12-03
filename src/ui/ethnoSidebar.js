@@ -1,13 +1,10 @@
 /**
- * Left Map-Type Sidebar Rail (1st: Ethnicity, 2nd: Terrain) + Collapsible Ethno-Map Drawer
- * with dataset layer switcher, terrain compositing controls, search/filter, family legend,
- * multi-group coordinate overlap inspector, and data attribution footer.
+ * Left Map-Type Sidebar Rail (Ethnicity, Terrain, Genome) + Collapsible Ethno-Map Drawer
+ * with dataset layer switcher and multi-group coordinate Location Inspector.
  */
 import {
   ETHNO_LAYER_SPECS,
   formatPopulation,
-  getSortedFamilies,
-  searchEthnoGroups,
 } from '../ethno/ethnoLogic.js';
 
 const fmtElev = e => (e >= 255 ? '8,000+ m' : `${(e * 32).toLocaleString()} m`);
@@ -40,6 +37,8 @@ export function createEthnoSidebar({
   onFilterChange,
   onSelectSearchGroup,
   onClearInspector,
+  onViewInGenome,
+  onGenomeDrawerToggle,
 }) {
   const ethnoBtn = document.querySelector('#mode-ethnicity');
   const terrainBtn = document.querySelector('#mode-terrain');
@@ -53,22 +52,15 @@ export function createEthnoSidebar({
   const layerListEl = document.querySelector('#ethno-layer-list');
   const loadingWrapEl = document.querySelector('#ethno-loading-wrap');
   const loadingBannerEl = document.querySelector('#ethno-loading');
-  const searchSectionEl = document.querySelector('.ethno-search-section');
-  const searchInput = document.querySelector('#ethno-search');
-  const searchClearBtn = document.querySelector('#ethno-search-clear');
-  const searchResultsEl = document.querySelector('#ethno-search-results');
-  const activeFilterWrap = document.querySelector('#ethno-active-filter-wrap');
-  const activeFilterLabel = document.querySelector('#ethno-active-filter-label');
-  const activeFilterClear = document.querySelector('#ethno-active-filter-clear');
   const inspectorWrapEl = document.querySelector('#ethno-inspector-wrap');
   const inspectorHeadEl = document.querySelector('#ethno-inspector-head');
   const inspectorListEl = document.querySelector('#ethno-inspector-list');
+  const inspectorGenomeLinkEl = document.querySelector('#ethno-genome-link');
   const inspectorClearBtn = document.querySelector('#ethno-inspector-clear');
-  const legendTitleEl = document.querySelector('#ethno-legend-title');
-  const legendListEl = document.querySelector('#ethno-legend-list');
 
   let currentMode = 'ethnicity';
   let drawerOpen = true;
+  let genomeDrawerOpen = true;
   let activeLayerId = 'imb2026';
   let renderedLayerId = '';
   let currentDataset = null;
@@ -161,96 +153,19 @@ export function createEthnoSidebar({
 
   if (genomeBtn) {
     genomeBtn.addEventListener('click', () => {
-      if (currentMode !== 'genome') {
+      if (currentMode === 'genome') {
+        setGenomeDrawerOpen(!genomeDrawerOpen);
+      } else {
         onMapModeChange('genome');
       }
     });
   }
 
-  drawerToggleBtn.addEventListener('click', () => setDrawerOpen(!drawerOpen));
+  drawerToggleBtn.addEventListener('click', () => {
+    if (currentMode === 'genome') setGenomeDrawerOpen(!genomeDrawerOpen);
+    else setDrawerOpen(!drawerOpen);
+  });
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
-
-  function setSearchResultsOpen(open) {
-    setOpenState(searchResultsEl, open);
-  }
-
-  function renderSearchResults() {
-    const q = searchInput.value.trim();
-    const hasQuery = q.length > 0;
-    searchClearBtn.classList.toggle('is-visible', hasQuery);
-    searchClearBtn.tabIndex = hasQuery ? 0 : -1;
-    searchClearBtn.setAttribute('aria-hidden', String(!hasQuery));
-
-    if (!hasQuery || !currentDataset) {
-      setSearchResultsOpen(false);
-      return;
-    }
-    const hits = searchEthnoGroups(currentDataset, q, 18);
-    if (hits.length === 0) {
-      searchResultsEl.innerHTML = '<div class="ethno-empty">No matching groups in this layer.</div>';
-      setSearchResultsOpen(true);
-      return;
-    }
-    searchResultsEl.innerHTML = hits.map(g => {
-      const metaParts = [g.familyName];
-      if (g.macroarea && g.macroarea !== g.familyName) metaParts.push(g.macroarea);
-      if (g.population > 0) metaParts.push(formatPopulation(g.population, true));
-      else if (g.iso3) metaParts.push(`ISO ${g.iso3}`);
-      return `
-        <button type="button" class="ethno-result-item" data-gid="${g.id}">
-          <span class="ethno-swatch" style="--sw:${g.color}"></span>
-          <span class="ethno-result-text">
-            <span class="ethno-result-name">${escapeHtml(g.name)}</span>
-            <span class="ethno-result-meta">${escapeHtml(metaParts.join(' · '))}</span>
-          </span>
-        </button>
-      `;
-    }).join('');
-    setSearchResultsOpen(true);
-  }
-
-  searchInput.addEventListener('input', renderSearchResults);
-  searchInput.addEventListener('focus', () => {
-    if (searchInput.value.trim().length > 0 && currentDataset) {
-      renderSearchResults();
-    }
-  });
-  searchInput.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (searchResultsEl.classList.contains('is-open')) {
-        e.stopPropagation();
-        setSearchResultsOpen(false);
-      } else if (searchInput.value) {
-        e.stopPropagation();
-        searchInput.value = '';
-        renderSearchResults();
-      }
-      searchInput.blur();
-    }
-  });
-  document.addEventListener('pointerdown', e => {
-    if (searchSectionEl && !searchSectionEl.contains(e.target)) {
-      setSearchResultsOpen(false);
-    }
-  });
-  searchClearBtn.addEventListener('click', () => {
-    searchInput.value = '';
-    renderSearchResults();
-    searchInput.focus();
-  });
-
-  searchResultsEl.addEventListener('click', e => {
-    const btn = e.target.closest('button[data-gid]');
-    if (!btn || !currentDataset) return;
-    const gid = Number(btn.dataset.gid);
-    if (!gid) return;
-    setSearchResultsOpen(false);
-    onSelectSearchGroup(gid);
-  });
-
-  activeFilterClear.addEventListener('click', () => {
-    onFilterChange({ familyIdx: -1, groupId: 0 });
-  });
 
   inspectorClearBtn.addEventListener('click', () => {
     onClearInspector();
@@ -268,27 +183,40 @@ export function createEthnoSidebar({
     }
   });
 
-  legendListEl.addEventListener('click', e => {
-    const btn = e.target.closest('button[data-family-idx]');
-    if (!btn) return;
-    const fIdx = Number(btn.dataset.familyIdx);
-    if (currentFilter.familyIdx === fIdx && !currentFilter.groupId) {
-      onFilterChange({ familyIdx: -1, groupId: 0 });
-    } else {
-      onFilterChange({ familyIdx: fIdx, groupId: 0 });
-    }
-  });
+  if (inspectorGenomeLinkEl) {
+    inspectorGenomeLinkEl.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-genome-pop-idx]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.genomePopIdx);
+      if (Number.isInteger(idx) && onViewInGenome) onViewInGenome(idx);
+    });
+  }
+
+  function syncDrawerToggleBtn(isOpen, label) {
+    drawerToggleBtn.setAttribute('aria-expanded', String(isOpen));
+    drawerToggleBtn.title = isOpen ? `Collapse ${label} panel` : `Expand ${label} panel`;
+    drawerToggleBtn.classList.toggle('active', isOpen);
+  }
 
   function setDrawerOpen(open) {
     drawerOpen = !!open;
     const shouldShow = currentMode === 'ethnicity' && drawerOpen;
     setOpenState(drawerEl, shouldShow);
-    drawerToggleBtn.setAttribute('aria-expanded', String(shouldShow));
-    drawerToggleBtn.title = shouldShow ? 'Collapse ethno panel' : 'Expand ethno panel';
-    drawerToggleBtn.classList.toggle('active', shouldShow);
+    if (currentMode === 'ethnicity') {
+      syncDrawerToggleBtn(shouldShow, 'ethno');
+    }
     if (shouldShow) {
       requestAnimationFrame(() => updateLayerIndicator());
     }
+  }
+
+  function setGenomeDrawerOpen(open) {
+    genomeDrawerOpen = !!open;
+    const shouldShow = currentMode === 'genome' && genomeDrawerOpen;
+    if (currentMode === 'genome') {
+      syncDrawerToggleBtn(shouldShow, 'genome');
+    }
+    if (onGenomeDrawerToggle) onGenomeDrawerToggle(shouldShow);
   }
 
   function setMapMode(mode) {
@@ -304,14 +232,18 @@ export function createEthnoSidebar({
       genomeBtn.classList.toggle('active', isGenome);
       genomeBtn.setAttribute('aria-pressed', String(isGenome));
     }
-    setOpenState(railDrawerSlot, isEthno);
+    setOpenState(railDrawerSlot, isEthno || isGenome);
     document.body.dataset.mapMode = mode;
     updateRailIndicator();
     if (isEthno) {
       setDrawerOpen(drawerOpen);
+      if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
+    } else if (isGenome) {
+      setOpenState(drawerEl, false);
+      setGenomeDrawerOpen(genomeDrawerOpen);
     } else {
       setOpenState(drawerEl, false);
-      setSearchResultsOpen(false);
+      if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
     }
   }
 
@@ -327,18 +259,8 @@ export function createEthnoSidebar({
     const groupUnit = m.isIndigenous ? 'territories' : 'groups';
     const famUnit = m.isPolitical ? 'patterns' : m.isIndigenous ? 'regions' : 'families';
     summaryEl.textContent = `${m.activeGroupCount.toLocaleString()} ${groupUnit} · ${m.familyCount.toLocaleString()} ${famUnit}`;
-    legendTitleEl.textContent = m.isPolitical
-      ? 'Settlement Patterns'
-      : m.isIndigenous
-        ? 'Regions (Native Land)'
-        : 'Language Families · Glottolog v5.4';
-    renderLegend();
     if (layerChanged) {
       replayAnim(summaryEl, 'is-updating');
-      replayAnim(legendListEl, 'is-swapping');
-    }
-    if (searchInput.value.trim()) {
-      renderSearchResults();
     }
   }
 
@@ -347,52 +269,20 @@ export function createEthnoSidebar({
     setOpenState(loadingWrapEl, !!isLoading);
   }
 
-  function renderLegend() {
-    if (!currentDataset) {
-      legendListEl.innerHTML = '';
-      return;
-    }
-    const fams = getSortedFamilies(currentDataset);
-    legendListEl.innerHTML = fams.map(f => {
-      const active = currentFilter.familyIdx === f.idx && !currentFilter.groupId;
-      return `
-        <button
-          type="button"
-          class="ethno-legend-row${active ? ' active' : ''}"
-          data-family-idx="${f.idx}"
-          aria-pressed="${active}"
-        >
-          <span class="ethno-swatch" style="--sw:${f.color}"></span>
-          <span class="ethno-legend-name">${escapeHtml(f.name)}</span>
-          <span class="ethno-legend-count">${f.groups.toLocaleString()}</span>
-        </button>
-      `;
-    }).join('');
-  }
-
   function setFilter(filter) {
     currentFilter = filter || { familyIdx: -1, groupId: 0 };
-    const hasFilter = currentFilter.familyIdx >= 0 || currentFilter.groupId > 0;
-    if (hasFilter && currentDataset) {
-      if (currentFilter.groupId > 0) {
-        const g = currentDataset.groups[currentFilter.groupId - 1];
-        activeFilterLabel.textContent = g ? `Group: ${g[0]}` : 'Filtered group';
-      } else if (currentFilter.familyIdx >= 0) {
-        const f = currentDataset.families[currentFilter.familyIdx];
-        const prefix = currentDataset.meta?.isIndigenous ? 'Region' : 'Family';
-        activeFilterLabel.textContent = f ? `${prefix}: ${f.name}` : 'Filtered group';
-      }
+    for (const card of inspectorListEl.querySelectorAll('button[data-focus-gid]')) {
+      card.classList.toggle('active', Number(card.dataset.focusGid) === currentFilter.groupId);
     }
-    setOpenState(activeFilterWrap, hasFilter);
-    renderLegend();
   }
 
   function setInspectedCell(info) {
     if (!info || !info.groups || info.groups.length === 0) {
       setOpenState(inspectorWrapEl, false);
+      if (inspectorGenomeLinkEl) inspectorGenomeLinkEl.hidden = true;
       return;
     }
-    const { countryName, elevation, groups } = info;
+    const { countryName, elevation, groups, nearestGenome } = info;
     const isIndigenous = !!currentDataset?.meta?.isIndigenous;
     const unit = isIndigenous ? (groups.length === 1 ? 'territory' : 'overlapping territories') : (groups.length === 1 ? 'group' : 'overlapping groups');
     const countText = `${groups.length} ${unit}`;
@@ -414,7 +304,7 @@ export function createEthnoSidebar({
           class="ethno-inspect-card${isFocused ? ' active' : ''}"
           style="--i:${Math.min(idx, 6)}"
           data-focus-gid="${g.id}"
-          title="Filter map to ${escapeHtml(g.name)}"
+          title="Focus map on ${escapeHtml(g.name)}"
         >
           <div class="ethno-inspect-top">
             <span class="ethno-swatch" style="--sw:${g.color}"></span>
@@ -426,12 +316,32 @@ export function createEthnoSidebar({
         </button>
       `;
     }).join('');
+
+    if (inspectorGenomeLinkEl) {
+      if (nearestGenome && nearestGenome.pop) {
+        const { pop, idx, km } = nearestGenome;
+        const distStr = km < 100 ? `${Math.round(km)} km` : `${Math.round(km / 10) * 10} km`;
+        inspectorGenomeLinkEl.innerHTML = `
+          <button type="button" class="ethno-genome-link-btn" data-genome-pop-idx="${idx}" title="Inspect ${escapeHtml(pop.fullName)} in Genome Atlas">
+            <span class="ethno-swatch" style="--sw:${pop.color}"></span>
+            <span class="ethno-genome-link-text">
+              <span class="ethno-genome-link-title">Nearest genome: ${escapeHtml(pop.fullName)}</span>
+              <span class="ethno-genome-link-meta">${escapeHtml(pop.id)} · ${distStr} away · View in Genome →</span>
+            </span>
+          </button>
+        `;
+        inspectorGenomeLinkEl.hidden = false;
+      } else {
+        inspectorGenomeLinkEl.hidden = true;
+      }
+    }
     setOpenState(inspectorWrapEl, true);
   }
 
   return {
     setMapMode,
     setDrawerOpen,
+    setGenomeDrawerOpen,
     setActiveLayer,
     setLoading,
     setFilter,

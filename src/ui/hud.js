@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { width, bounds, COUNTRY_PALETTE, latFromWorldZ } from '../config/worldConfig.js';
-import { PCA_PLANES } from '../genome/genomeStore.js';
 
 const fmtKm = km => (km >= 10 ? `${Math.round(km)} km` : `${km.toFixed(1)} km`);
 
@@ -10,18 +9,21 @@ export function createHud({
   onReset,
   onToggleBorders,
   onClearSelection,
-  onPlaneChange,
+  onEraChange,
 }) {
   const statusEl = document.querySelector('#status');
   const statusTextEl = statusEl.querySelector('span');
   const scaleReadout = document.querySelector('#voxel-scale');
   const bordersBtn = document.querySelector('#toggle-borders');
-  const bordersSep = document.querySelector('#borders-sep');
   const countryChip = document.querySelector('#country-chip');
   const countryChipName = document.querySelector('#country-chip-name');
 
-  const cloudToolsEl = document.querySelector('#genome-cloud-tools');
-  const planeBtns = [...document.querySelectorAll('button[data-pca-plane]')];
+  const eraToolsEl = document.querySelector('#genome-era-tools');
+  const eraBtns = [...document.querySelectorAll('button[data-genome-era]')];
+
+  const sourcesControlEl = document.querySelector('#sources-control');
+  const sourcesToggleBtn = document.querySelector('#sources-toggle');
+  const sourcesPopoverEl = document.querySelector('#sources-popover');
 
   document.querySelector('#plus').onclick = onZoomIn;
   document.querySelector('#minus').onclick = onZoomOut;
@@ -29,11 +31,36 @@ export function createHud({
   bordersBtn.onclick = onToggleBorders;
   document.querySelector('#country-clear').onclick = onClearSelection;
 
-  for (const btn of planeBtns) {
+  for (const btn of eraBtns) {
     btn.addEventListener('click', () => {
-      const planeId = btn.dataset.pcaPlane;
-      setPlaneUi(planeId);
-      onPlaneChange(planeId);
+      const nextEra = btn.dataset.genomeEra;
+      setGenomeEraUi(nextEra);
+      if (onEraChange) onEraChange(nextEra);
+    });
+  }
+
+  function setSourcesOpen(open) {
+    if (!sourcesToggleBtn || !sourcesPopoverEl) return;
+    sourcesToggleBtn.setAttribute('aria-expanded', String(open));
+    sourcesPopoverEl.classList.toggle('is-open', open);
+    sourcesPopoverEl.inert = !open;
+    sourcesPopoverEl.setAttribute('aria-hidden', String(!open));
+  }
+
+  if (sourcesToggleBtn && sourcesPopoverEl) {
+    sourcesToggleBtn.addEventListener('click', () => {
+      const next = sourcesToggleBtn.getAttribute('aria-expanded') !== 'true';
+      setSourcesOpen(next);
+    });
+    document.addEventListener('pointerdown', e => {
+      if (sourcesControlEl && !sourcesControlEl.contains(e.target)) {
+        setSourcesOpen(false);
+      }
+    });
+    addEventListener('keydown', e => {
+      if (e.key === 'Escape' && sourcesPopoverEl.classList.contains('is-open')) {
+        setSourcesOpen(false);
+      }
     });
   }
 
@@ -45,17 +72,18 @@ export function createHud({
   }
 
   function setGenomeActive(active) {
-    const showTools = !!active;
-    cloudToolsEl.classList.toggle('is-open', showTools);
-    cloudToolsEl.inert = !showTools;
-    cloudToolsEl.setAttribute('aria-hidden', String(!showTools));
-    bordersBtn.hidden = showTools;
-    if (bordersSep) bordersSep.hidden = showTools;
+    const show = !!active;
+    if (eraToolsEl) {
+      eraToolsEl.classList.toggle('is-open', show);
+      eraToolsEl.inert = !show;
+      eraToolsEl.setAttribute('aria-hidden', String(!show));
+    }
   }
 
-  function setPlaneUi(planeId) {
-    for (const btn of planeBtns) {
-      const active = btn.dataset.pcaPlane === planeId;
+  function setGenomeEraUi(eraMode) {
+    const mode = eraMode === 'ancient' ? 'ancient' : 'modern';
+    for (const btn of eraBtns) {
+      const active = btn.dataset.genomeEra === mode;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
@@ -76,11 +104,11 @@ export function createHud({
     countryChip.classList.add('is-visible');
   }
 
-  function updateScale(targetZ, terrainScale, { morph = 0, planeId = 'pc12', genomeMeta = null } = {}) {
+  function updateScale(targetZ, terrainScale, { morph = 0, genomeLayer = null } = {}) {
     let text;
-    if (morph > 0.35 && genomeMeta) {
-      const planeLabel = PCA_PLANES[planeId]?.label || 'PC1 × PC2';
-      text = `gnomAD HGDP+1KG v3.1.2 · ${genomeMeta.gnomadSamples.toLocaleString()} genomes · ${genomeMeta.gnomadPopulations} pops · ${planeLabel}`;
+    if (morph > 0.35 && genomeLayer) {
+      const unit = genomeLayer.key === 'ancient' ? 'cohorts' : 'populations';
+      text = `${genomeLayer.label} · ${genomeLayer.totalPopulations.toLocaleString()} ${unit} · ${genomeLayer.totalSamples.toLocaleString()} individuals`;
     } else {
       const lat = latFromWorldZ(targetZ);
       const cellDeg = (bounds.east - bounds.west) / (width * terrainScale);
@@ -108,7 +136,7 @@ export function createHud({
   return {
     setBordersActive,
     setGenomeActive,
-    setPlaneUi,
+    setGenomeEraUi,
     setSelectedCountry,
     updateScale,
     showStatus,

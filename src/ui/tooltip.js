@@ -22,31 +22,57 @@ export function createTooltip() {
 
   const state = { x: 0, y: 0, w: 224, h: 80, shown: false, placed: false, key: '', sizeDirty: true };
 
-  function fillGnomadPop(pop, regionsById) {
-    const reg = regionsById?.[pop.region];
+  function fillGnomadPop(pop, genome) {
+    const isAncient = pop.datasetKey === 'ancient';
+    const layer = genome ? genome.getLayer(pop.datasetKey) : null;
+    const grp = layer?.groupsById?.[pop.region];
+
     countryRowEl.hidden = false;
     countryRowEl.style.setProperty('--country-swatch', pop.color);
-    countryNameEl.textContent = reg ? reg.name : pop.region;
+    if (isAncient) {
+      const place = pop.countryName || (grp ? grp.short : 'Ancient site');
+      countryNameEl.textContent = `${place} · ${pop.dateLabel}`;
+    } else {
+      countryNameEl.textContent = pop.countryName || (grp ? grp.name : pop.region);
+    }
 
     el.style.setProperty('--swatch', pop.color);
-    nameEl.textContent = pop.id;
+    nameEl.textContent = pop.fullName || pop.id;
 
-    const meta = [pop.project, `n = ${pop.n.toLocaleString()} QC-pass`];
-    if (pop.studyRegion) meta.push(pop.studyRegion);
-    if (pop.diaspora) meta.push('Diaspora cohort');
+    const meta = [];
+    if (isAncient) {
+      if (grp) meta.push(grp.short);
+      if (pop.bp) meta.push(`${pop.bp.toLocaleString()} BP`);
+      meta.push(`n = ${pop.n.toLocaleString()}`);
+    } else {
+      if (pop.id !== pop.fullName) meta.push(pop.id);
+      if (grp) meta.push(grp.short);
+      meta.push(`n = ${pop.n.toLocaleString()}`);
+      if (pop.diaspora) meta.push('Diaspora');
+    }
     ethnoMetaEl.textContent = meta.join(' · ');
     ethnoMetaRowEl.hidden = false;
 
-    popLabelEl.textContent = 'PCA (1, 2, 3)';
-    popEl.textContent = `${pop.pc[0].toFixed(3)}, ${pop.pc[1].toFixed(3)}, ${pop.pc[2].toFixed(3)}`;
-    popRowEl.hidden = false;
+    const topRel = pop.relatives?.[0];
+    const topRelPop = topRel && layer ? layer.populations[topRel.idx] : null;
+    if (topRelPop) {
+      popLabelEl.textContent = isAncient ? 'Closest Ancient' : 'Closest DNA';
+      const relLabel = topRelPop.fullName.length > 22 ? `${topRelPop.fullName.slice(0, 20)}…` : topRelPop.fullName;
+      popEl.textContent = `${relLabel} · ${topRel.affinity}%`;
+      popRowEl.hidden = false;
+    } else {
+      popRowEl.hidden = true;
+    }
 
-    genomeLabelEl.textContent = 'PC5 · Spread';
-    genomeValEl.textContent = `${pop.pc[4].toFixed(3)} · σ ${pop.spread.toFixed(3)}`;
-    genomeRowEl.hidden = false;
+    genomeRowEl.hidden = true;
 
-    elevLabelEl.textContent = 'Sample Origin';
-    elevEl.textContent = `${pop.lat.toFixed(1)}°, ${pop.lon.toFixed(1)}°`;
+    if (isAncient && pop.locality) {
+      elevLabelEl.textContent = 'Site';
+      elevEl.textContent = pop.locality.length > 34 ? `${pop.locality.slice(0, 32)}…` : pop.locality;
+    } else {
+      elevLabelEl.textContent = 'Connections';
+      elevEl.textContent = 'Click to pin DNA arcs';
+    }
     elevRowEl.hidden = false;
     state.sizeDirty = true;
   }
@@ -108,10 +134,11 @@ export function createTooltip() {
     }
 
     if (genome) {
-      const sample = genome.sampleAtWorldXZ(cell.cx, cell.cz);
-      if (sample?.nearest) {
-        genomeLabelEl.textContent = 'Nearest gnomAD';
-        genomeValEl.textContent = `${sample.nearest.id} (${sample.nearest.region})`;
+      const nearest = genome.findNearestPopulationsAtWorldXZ(cell.cx, cell.cz, 1, false, 'modern')[0];
+      if (nearest) {
+        genomeLabelEl.textContent = 'Nearest DNA';
+        const shortName = nearest.pop.fullName.length > 20 ? `${nearest.pop.fullName.slice(0, 18)}…` : nearest.pop.fullName;
+        genomeValEl.textContent = `${shortName} · ${Math.round(nearest.km)} km`;
         genomeRowEl.hidden = false;
       } else {
         genomeRowEl.hidden = true;
@@ -123,17 +150,17 @@ export function createTooltip() {
     state.sizeDirty = true;
   }
 
-  function update({ cell, gnomadPop, regionsById, countriesById, ethnoLayer, genome, pointerPx, visible, dt }) {
+  function update({ cell, gnomadPop, countriesById, ethnoLayer, genome, pointerPx, visible, dt }) {
     const show = visible && !!(gnomadPop || cell);
     let key = '';
     if (show) {
-      if (gnomadPop) key = `pop:${gnomadPop.id}`;
+      if (gnomadPop) key = `pop:${gnomadPop.datasetKey}:${gnomadPop.id}`;
       else key = `${cell.key}:${ethnoLayer ? ethnoLayer.id : 'terrain'}`;
     }
 
     if (show && key !== state.key) {
       state.key = key;
-      if (gnomadPop) fillGnomadPop(gnomadPop, regionsById);
+      if (gnomadPop) fillGnomadPop(gnomadPop, genome);
       else fillCell(cell, countriesById, ethnoLayer, genome);
     }
     if (show !== state.shown) {

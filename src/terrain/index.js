@@ -527,20 +527,130 @@ export async function createTerrain(scene) {
     for (let i = 0; i < info.twinMeshes.length; i++) {
       const twin = info.twinMeshes[i];
       if (genomeMorphActive) {
-        twin.mesh.visible = vis && twin.offsetX === 0;
+        twin.mesh.visible = false;
       } else {
         twin.mesh.visible = vis && twin.offsetX + pad >= minX && twin.offsetX - pad <= maxX;
       }
     }
   }
 
-  function setGenomeMorph(active) {
-    const next = !!active;
-    if (next === genomeMorphActive) return;
-    genomeMorphActive = next;
-    if (levelInfos[0].staticVisible) {
-      updateStaticTwins(lastViewCenterX, lastViewHalfX);
+  function setGenomeMorph() {
+    // Genome Atlas renders directly on the 3D World Map; terrain stays visible.
+  }
+
+  const SURFACE_LVL = Math.min(3, MAX_LEVEL);
+
+  function checkLandAt(wx, wz) {
+    const lvl = levels[SURFACE_LVL] ? SURFACE_LVL : (levels[1] ? 1 : 0);
+    const scale = 1 << lvl;
+    const W = levelW[lvl];
+    const H = levelH[lvl];
+    const data = levelData[lvl];
+    const cx0 = ((((Math.floor((wx + width * 0.5) * scale)) % W) + W) % W);
+    const cy0 = THREE.MathUtils.clamp(Math.floor((wz + rows * 0.5) * scale), 0, H - 1);
+    const idx = (cy0 * W + cx0) * 4;
+    const cover = data[idx];
+    if (!drawable[cover]) return { isLand: false, countryId: 0, topY: 1.0, elevation: 0 };
+    const elev = data[idx + 1];
+    const cid = data[idx + 2];
+    return {
+      isLand: true,
+      countryId: cid,
+      topY: worldTopLut[0][elev],
+      elevation: elev,
+    };
+  }
+
+  function sampleSurfaceAt(wx, wz) {
+    const lvl = levels[SURFACE_LVL] ? SURFACE_LVL : (levels[1] ? 1 : 0);
+    const scale = 1 << lvl;
+    const invScale = 1 / scale;
+    const W = levelW[lvl];
+    const H = levelH[lvl];
+    const data = levelData[lvl];
+    const cx0 = ((((Math.floor((wx + width * 0.5) * scale)) % W) + W) % W);
+    const cy0 = THREE.MathUtils.clamp(Math.floor((wz + rows * 0.5) * scale), 0, H - 1);
+
+    const cellToWorld = (gx, gy) => {
+      let lx = (gx + 0.5) * invScale - width * 0.5;
+      lx += Math.round((wx - lx) / width) * width;
+      const lz = (gy + 0.5) * invScale - rows * 0.5;
+      return [lx, lz];
+    };
+
+    const readCell = (gx, gy) => {
+      const idx = (gy * W + gx) * 4;
+      const cover = data[idx];
+      if (!drawable[cover]) return null;
+      const elev = data[idx + 1];
+      const cid = data[idx + 2];
+      return { cover, elev, cid, gx, gy };
+    };
+
+    const direct = readCell(cx0, cy0);
+    if (direct && direct.cid > 0) {
+      const c = countriesById[direct.cid];
+      return {
+        isLand: true,
+        countryId: direct.cid,
+        countryName: c ? c.name : '',
+        topY: worldTopLut[0][direct.elev],
+        elevation: direct.elev,
+        landX: wx,
+        landZ: wz,
+      };
     }
+
+    // Coastal / small-island fallback search up to 5 world units at high resolution
+    let fallbackLand = direct;
+    const maxR = 5 * scale;
+    for (let r = 1; r <= maxR; r++) {
+      let bestCid = null;
+      let bestD2 = Infinity;
+      for (let dy = -r; dy <= r; dy++) {
+        const gy = cy0 + dy;
+        if (gy < 0 || gy >= H) continue;
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const gx = (cx0 + dx + W) % W;
+          const cell = readCell(gx, gy);
+          if (!cell) continue;
+          const d2 = dx * dx + dy * dy;
+          if (!fallbackLand) fallbackLand = cell;
+          if (cell.cid > 0 && d2 < bestD2) {
+            bestD2 = d2;
+            bestCid = cell;
+          }
+        }
+      }
+      if (bestCid) {
+        const c = countriesById[bestCid.cid];
+        const [lx, lz] = direct ? [wx, wz] : cellToWorld(bestCid.gx, bestCid.gy);
+        return {
+          isLand: !!direct,
+          countryId: bestCid.cid,
+          countryName: c ? c.name : '',
+          topY: worldTopLut[0][bestCid.elev],
+          elevation: bestCid.elev,
+          landX: lx,
+          landZ: lz,
+        };
+      }
+    }
+
+    if (fallbackLand) {
+      const [lx, lz] = direct ? [wx, wz] : cellToWorld(fallbackLand.gx, fallbackLand.gy);
+      return {
+        isLand: !!direct,
+        countryId: 0,
+        countryName: '',
+        topY: worldTopLut[0][fallbackLand.elev],
+        elevation: fallbackLand.elev,
+        landX: lx,
+        landZ: lz,
+      };
+    }
+    return { isLand: false, countryId: 0, countryName: '', topY: 1.0, elevation: 0, landX: wx, landZ: wz };
   }
 
   function setLevelVisibility(level, visible) {
@@ -552,7 +662,7 @@ export async function createTerrain(scene) {
       return;
     }
     for (let i = 0; i < info.slots.length; i++) {
-      info.slots[i].mesh.visible = visible && i === info.activeIdx;
+      info.slots[i].mesh.visible = !genomeMorphActive && visible && i === info.activeIdx;
     }
   }
 
@@ -1028,11 +1138,14 @@ export async function createTerrain(scene) {
     prewarm,
     setEthnoState,
     setGenomeMorph,
+    checkLandAt,
+    sampleSurfaceAt,
     countriesById,
     updatePush: partingField.update,
     samplePush: partingField.sample,
     isEnclave: cid => enclaveHost.has(cid),
     get scale() { return currentLevel >= 0 ? levelInfos[currentLevel].scale : 1; },
+    get currentLevel() { return currentLevel >= 0 ? currentLevel : 0; },
     get appearTime() { return levelInfos[0].material.userData.local.uAppear.value; },
   };
 }

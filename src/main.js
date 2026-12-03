@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { width, biomes, altitudeTintHex } from './config/worldConfig.js';
+import { width, rows, biomes, altitudeTintHex } from './config/worldConfig.js';
 import { createScene, detectSoftwareWebGL, MAX_ZOOM } from './scene/createScene.js';
 import { createCameraRig } from './scene/cameraRig.js';
 import { createTerrain } from './terrain/index.js';
@@ -9,15 +9,15 @@ import { createTooltip } from './ui/tooltip.js';
 import { createEthnoStore } from './ethno/ethnoStore.js';
 import { hydrateGroup, resolveGroupsAtSignature } from './ethno/ethnoLogic.js';
 import { createEthnoSidebar } from './ui/ethnoSidebar.js';
-import { loadGenomeAtlas, PCA_PLANES } from './genome/genomeStore.js';
+import { createGenomeSidebar } from './ui/genomeSidebar.js';
+import { loadGenomeAtlas } from './genome/genomeStore.js';
 import { createGenomeOverlay } from './genome/genomeOverlay.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
-const smoothstep = THREE.MathUtils.smoothstep;
 const damp = (dt, rate) => 1 - Math.exp(-dt * rate);
 const easeInOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const GENOME_MORPH_SEC = 1.35;
+const GENOME_MORPH_SEC = 0.58;
 
 /** Under-damped spring for tactile hover response. */
 function createSpring(stiffness = 235, damping = 14) {
@@ -40,7 +40,7 @@ function createSpring(stiffness = 235, damping = 14) {
 async function start() {
   const isSoftwareGl = detectSoftwareWebGL();
   const mapEl = document.querySelector('#map');
-  const { renderer, canvas, scene, camera, controls, hoverHalo, ocean } = createScene(mapEl, isSoftwareGl);
+  const { renderer, canvas, scene, camera, controls, hoverHalo } = createScene(mapEl, isSoftwareGl);
 
   const t0 = performance.now() * 0.001;
   const nowSec = () => performance.now() * 0.001 - t0;
@@ -48,22 +48,16 @@ async function start() {
   let terrain = null;
   let genome = null;
   let genomeOverlay = null;
-  let regionsById = null;
   let bordersOn = true;
   let selFocusId = 0;
   let hoverCell = null;
   let hoverGnomadPop = null;
 
-  // Geography-to-Genome 2D Flat PCA Plane state
+  // Map-First Genome Atlas overlay blend & Modern / Ancient DNA toggle
   let morphTarget = 0;
   let morphCurrent = 0;
   let morphAnim = null;
-  let activePlaneId = 'pc12';
-  const axisXCurrent = PCA_PLANES.pc12.axisX.clone();
-  const axisZCurrent = PCA_PLANES.pc12.axisZ.clone();
-  const axisXTarget = PCA_PLANES.pc12.axisX.clone();
-  const axisZTarget = PCA_PLANES.pc12.axisZ.clone();
-  const tmpFocusVec = new THREE.Vector3();
+  let genomeEra = 'modern'; // 'modern' | 'ancient'
 
   // Ethno-map state
   const ethnoStore = createEthnoStore();
@@ -122,8 +116,12 @@ async function start() {
   const prefersReducedMotion = () =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+  function drawerOffsetWorldX(targetZoom) {
+    return innerWidth > 900 ? (150 / innerWidth) * ((camera.right * 2) / targetZoom) : 0;
+  }
+
   function triggerModeWave() {
-    if (prefersReducedMotion() || morphCurrent > 0.1) return;
+    if (prefersReducedMotion()) return;
     const z = Math.max(0.25, camera.zoom);
     const halfSpan = Math.hypot((camera.right - camera.left) * 0.5 / z, (camera.top - camera.bottom) * 0.5 / z);
     shared.uModeWave.value.set(controls.target.x, controls.target.z, nowSec(), Math.max(24, halfSpan * 1.15));
@@ -149,9 +147,8 @@ async function start() {
     wake(0.8);
   }
 
-  function setGenomeActive(enabled) {
+  function setGenomeOverlayActive(enabled) {
     const nextGenome = !!enabled;
-    const prevGenome = morphTarget > 0.5;
     morphTarget = nextGenome ? 1 : 0;
     if (prefersReducedMotion()) {
       morphCurrent = morphTarget;
@@ -159,46 +156,182 @@ async function start() {
     } else if (Math.abs(morphTarget - morphCurrent) > 1e-4) {
       morphAnim = {
         start: nowSec(),
-        duration: Math.max(0.45, GENOME_MORPH_SEC * Math.abs(morphTarget - morphCurrent)),
+        duration: Math.max(0.28, GENOME_MORPH_SEC * Math.abs(morphTarget - morphCurrent)),
         from: morphCurrent,
         to: morphTarget,
       };
     }
     hud.setGenomeActive(nextGenome);
 
-    if (nextGenome !== prevGenome) {
-      if (nextGenome) {
-        selFocusId = 0;
-        hoverCell = null;
-        hoverAmt.target = 0;
-        resetFocusUniforms();
-        hud.setSelectedCountry(null);
-      } else {
-        hoverGnomadPop = null;
-        if (genomeOverlay) genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
-        hud.setSelectedCountry(null);
+    if (!nextGenome) {
+      hoverGnomadPop = null;
+      if (genomeOverlay) {
+        genomeOverlay.clearHover();
+        genomeOverlay.setSelectedPopulation(-1);
+        genomeOverlay.setFilterRegion(-1);
       }
-      rig.setGenomeMode(nextGenome);
+      genomeSidebar.setSelectedPopulation(-1);
+      genomeSidebar.setFilterRegion(-1);
     }
+
     pointerDirty = true;
     forceRenderNext = true;
-    wake(GENOME_MORPH_SEC + 0.8);
+    wake(GENOME_MORPH_SEC + 0.6);
   }
 
-  function setPcaPlane(planeId) {
-    const spec = PCA_PLANES[planeId];
-    if (!spec) return;
-    activePlaneId = planeId;
-    axisXTarget.copy(spec.axisX);
-    axisZTarget.copy(spec.axisZ);
-    if (prefersReducedMotion()) {
-      axisXCurrent.copy(axisXTarget);
-      axisZCurrent.copy(axisZTarget);
+  function setGenomeEra(nextEra) {
+    const normalized = nextEra === 'ancient' ? 'ancient' : 'modern';
+    if (normalized === genomeEra) return;
+    genomeEra = normalized;
+    hoverGnomadPop = null;
+    selFocusId = 0;
+    hud.setGenomeEraUi(genomeEra);
+    hud.setSelectedCountry(null);
+    if (genomeOverlay) {
+      genomeOverlay.setEraMode(genomeEra);
     }
-    hud.setPlaneUi(planeId);
+    genomeSidebar.setEraMode(genomeEra);
     pointerDirty = true;
     forceRenderNext = true;
-    wake(1.4);
+    wake(1.2);
+  }
+
+  function chipLabelForPop(pop) {
+    if (pop.datasetKey === 'ancient') {
+      return `${pop.fullName} · ${pop.dateLabel}`;
+    }
+    return pop.countryName ? `${pop.fullName} · ${pop.countryName}` : `${pop.fullName} · ${pop.id}`;
+  }
+
+  function selectGenomePopulation(popIdx, fly = true) {
+    if (!genome || !genomeOverlay) return;
+    const layer = genome.getLayer(genomeEra);
+    const pop = layer.populations[popIdx];
+    if (!pop) return;
+
+    genomeOverlay.setFilterRegion(-1);
+    genomeSidebar.setFilterRegion(-1);
+    genomeOverlay.setSelectedPopulation(popIdx);
+    genomeSidebar.setSelectedPopulation(popIdx);
+    ethnoSidebar.setGenomeDrawerOpen(true);
+
+    selFocusId = pop.countryId || 0;
+    hud.setSelectedCountry({
+      name: chipLabelForPop(pop),
+      hexColor: pop.color,
+    });
+
+    if (fly) {
+      const targetZoom = clamp(camera.zoom, 1.85, 4.2);
+      rig.flyTo(pop.pinX - drawerOffsetWorldX(targetZoom), pop.pinZ, targetZoom);
+    }
+    pointerDirty = true;
+    wake(1.6);
+  }
+
+  function selectCrossTimeCohort(targetEra, popIdx) {
+    if (!genome || !genomeOverlay) return;
+    const normalized = targetEra === 'ancient' ? 'ancient' : 'modern';
+    if (genomeEra !== normalized) {
+      setGenomeEra(normalized);
+    }
+    selectGenomePopulation(popIdx, true);
+  }
+
+  function filterGenomeRegion(regIdx) {
+    if (!genome || !genomeOverlay) return;
+    const next = Number.isInteger(regIdx) ? regIdx : -1;
+    genomeOverlay.setSelectedPopulation(-1);
+    genomeSidebar.setSelectedPopulation(-1);
+    genomeOverlay.setFilterRegion(next);
+    genomeSidebar.setFilterRegion(next);
+    selFocusId = 0;
+
+    if (next >= 0) {
+      const layer = genome.getLayer(genomeEra);
+      const grp = layer.groups[next];
+      const unit = genomeEra === 'ancient' ? 'cohorts' : 'populations';
+      hud.setSelectedCountry({
+        name: `${grp.short} · ${grp.popCount.toLocaleString()} ${unit}`,
+        hexColor: grp.color,
+      });
+      if (Number.isFinite(grp.geoCx) && Number.isFinite(grp.geoCz)) {
+        const targetZoom = clamp(118 / Math.max(grp.geoSpan || 45, 26), 1.15, 2.75);
+        rig.flyTo(grp.geoCx - drawerOffsetWorldX(targetZoom), grp.geoCz, targetZoom);
+      }
+    } else {
+      hud.setSelectedCountry(null);
+      rig.startResetFlight();
+    }
+    pointerDirty = true;
+    wake(1.5);
+  }
+
+  function locatePopulationOnMap(popIdx) {
+    if (!genome || !genomeOverlay) return;
+    const layer = genome.getLayer(genomeEra);
+    const pop = layer.populations[popIdx];
+    if (!pop) return;
+
+    const targetZoom = 3.4;
+    const destX = pop.wx - drawerOffsetWorldX(targetZoom);
+    const destZ = pop.wz;
+
+    genomeOverlay.setLocatedPopulation(pop);
+    if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
+      ethnoFilter = { familyIdx: -1, groupId: 0 };
+      ethnoSidebar.setFilter(ethnoFilter);
+    }
+
+    mapMode = 'ethnicity';
+    selFocusId = 0;
+    ethnoSidebar.setMapMode('ethnicity');
+    ethnoSidebar.setDrawerOpen(true);
+    setGenomeOverlayActive(false);
+    syncTerrainEthno();
+    rig.flyTo(destX, destZ, targetZoom);
+
+    shared.uRipple.value.set(pop.wx, pop.wz, nowSec() + 0.35, 1);
+    hud.setSelectedCountry({
+      name: chipLabelForPop(pop),
+      hexColor: pop.color,
+    });
+
+    if (ethnoLayer) {
+      const gx = clamp(Math.floor(pop.wx + width * 0.5), 0, width - 1);
+      const gy = clamp(Math.floor(pop.wz + rows * 0.5), 0, rows - 1);
+      const { sigId } = ethnoLayer.sampleAt(0, gx, gy);
+      const groups = resolveGroupsAtSignature(sigId, ethnoLayer.dataset);
+      if (groups.length > 0) {
+        const nearestModern = genome.findNearestPopulationsAtWorldXZ(pop.wx, pop.wz, 1, false, 'modern')[0];
+        ethnoSidebar.setInspectedCell({
+          countryName: pop.countryName || `${pop.fullName} sampling site`,
+          elevation: null,
+          groups,
+          nearestGenome: nearestModern || null,
+        });
+      }
+    }
+    wake(2.2);
+  }
+
+  function viewPopulationInGenome(popIdx) {
+    if (!genome || !genomeOverlay) return;
+    const pop = genome.getLayer('modern').populations[popIdx];
+    if (!pop) return;
+
+    genomeOverlay.setLocatedPopulation(null);
+    mapMode = 'genome';
+    selFocusId = 0;
+    resetFocusUniforms();
+    ethnoSidebar.setMapMode('genome');
+    ethnoSidebar.setGenomeDrawerOpen(true);
+    syncTerrainEthno();
+    setGenomeOverlayActive(true);
+    if (genomeEra !== 'modern') setGenomeEra('modern');
+
+    selectGenomePopulation(popIdx, true);
+    wake(2.0);
   }
 
   function resetFocusUniforms() {
@@ -211,13 +344,20 @@ async function start() {
     let changed = false;
     if (selFocusId) {
       selFocusId = 0;
-      hud.setSelectedCountry(null);
       changed = true;
     }
     if (genomeOverlay) {
-      genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
-      hud.setSelectedCountry(null);
+      if (genomeOverlay.selectedPopIdx >= 0 || genomeOverlay.filterRegionIdx >= 0 || genomeOverlay.hasLocatedPop) {
+        changed = true;
+      }
+      genomeOverlay.setSelectedPopulation(-1);
+      genomeOverlay.setFilterRegion(-1);
+      genomeOverlay.setLocatedPopulation(null);
     }
+    genomeSidebar.setSelectedPopulation(-1);
+    genomeSidebar.setFilterRegion(-1);
+    hud.setSelectedCountry(null);
+
     if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
       ethnoFilter = { familyIdx: -1, groupId: 0 };
       ethnoSidebar.setFilter(ethnoFilter);
@@ -272,7 +412,6 @@ async function start() {
 
   function setMapMode(nextMode) {
     if (nextMode === mapMode) return;
-    const prevMode = mapMode;
     mapMode = nextMode;
     selFocusId = 0;
     hud.setSelectedCountry(null);
@@ -280,14 +419,31 @@ async function start() {
     ethnoSidebar.setMapMode(mapMode);
 
     if (mapMode === 'genome') {
-      setGenomeActive(true);
+      if (genomeOverlay) genomeOverlay.setLocatedPopulation(null);
+      syncTerrainEthno();
+      setGenomeOverlayActive(true);
     } else {
-      if (prevMode === 'genome') setGenomeActive(false);
+      setGenomeOverlayActive(false);
       syncTerrainEthno();
       triggerModeWave();
     }
     pointerDirty = true;
   }
+
+  const genomeSidebar = createGenomeSidebar({
+    onSelectPopulation: popIdx => selectGenomePopulation(popIdx, true),
+    onSelectCrossPopulation: selectCrossTimeCohort,
+    onLocateOnMap: locatePopulationOnMap,
+    onFilterRegion: filterGenomeRegion,
+    onClearSelection: () => {
+      if (genomeOverlay) genomeOverlay.setSelectedPopulation(-1);
+      genomeSidebar.setSelectedPopulation(-1);
+      selFocusId = 0;
+      if (genomeOverlay && genomeOverlay.filterRegionIdx < 0) hud.setSelectedCountry(null);
+      wake(0.8);
+    },
+    onCloseDrawer: () => ethnoSidebar.setGenomeDrawerOpen(false),
+  });
 
   const ethnoSidebar = createEthnoSidebar({
     onMapModeChange: setMapMode,
@@ -303,6 +459,7 @@ async function start() {
       const g = hydrateGroup(gid, ethnoLayer.dataset);
       if (!g) return;
       if (mapMode === 'genome') setMapMode('ethnicity');
+      if (genomeOverlay) genomeOverlay.setLocatedPopulation(null);
       if (ethnoFilter.familyIdx >= 0 || ethnoFilter.groupId > 0) {
         ethnoFilter = { familyIdx: -1, groupId: 0 };
         ethnoSidebar.setFilter(ethnoFilter);
@@ -310,10 +467,15 @@ async function start() {
       }
       selFocusId = gid;
       hud.setSelectedCountry({ name: g.name, hexColor: g.color });
+      const nearestGenome =
+        genome && Number.isFinite(g.cx) && Number.isFinite(g.cz)
+          ? genome.findNearestPopulationsAtWorldXZ(g.cx, g.cz, 1, false, 'modern')[0]
+          : null;
       ethnoSidebar.setInspectedCell({
         countryName: g.macroarea || '',
         elevation: null,
         groups: [g],
+        nearestGenome,
       });
       if (Number.isFinite(g.cx) && Number.isFinite(g.cz)) {
         shared.uRipple.value.set(g.cx, g.cz, nowSec(), 1);
@@ -327,6 +489,8 @@ async function start() {
     onClearInspector() {
       ethnoSidebar.setInspectedCell(null);
     },
+    onViewInGenome: viewPopulationInGenome,
+    onGenomeDrawerToggle: open => genomeSidebar.setOpen(open),
   });
 
   const hud = createHud({
@@ -335,7 +499,7 @@ async function start() {
     onReset: resetView,
     onToggleBorders: () => setBordersOn(!bordersOn),
     onClearSelection: clearSelection,
-    onPlaneChange: setPcaPlane,
+    onEraChange: setGenomeEra,
   });
 
   canvas.addEventListener('webglcontextlost', e => {
@@ -364,12 +528,12 @@ async function start() {
   const toNdc = (e, out = tmpNdc) => out.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 
   function activePlateLiftCells(cid) {
-    if (!cid || cid !== shared.uFocusCountry.value || morphCurrent > 0.05) return 0;
+    if (!cid || cid !== shared.uFocusCountry.value) return 0;
     return shared.uFocusAmt.value * shared.uPlateLift.value * lerp(1.0, 1.28, shared.uLockedAmt.value);
   }
 
   function pick(ndc) {
-    if (!terrain || morphCurrent > 0.15) return null;
+    if (!terrain) return null;
     const { origin, direction } = rig.rayFromNdc(ndc);
     return terrain.pickRay(origin, direction, selFocusId, activePlateLiftCells);
   }
@@ -378,6 +542,7 @@ async function start() {
     const fid = cell.focusId || 0;
     if (!fid || selFocusId === fid) return;
     selFocusId = fid;
+    if (genomeOverlay) genomeOverlay.setLocatedPopulation(null);
     terrain.samplePush(cell.cx, cell.cz, selFocusId, tmpPush);
     shared.uRipple.value.set(cell.cx + tmpPush.x, cell.cz + tmpPush.y, nowSec(), 1);
     if (mapMode === 'ethnicity' && ethnoLayer) {
@@ -399,11 +564,13 @@ async function start() {
     const { sigId } = ethnoLayer.sampleAt(cell.lvl, cell.gx, cell.gy);
     const groups = resolveGroupsAtSignature(sigId, ethnoLayer.dataset);
     const country = cell.countryId ? terrain.countriesById[cell.countryId] : null;
+    const nearestGenome = genome ? genome.findNearestPopulationsAtWorldXZ(cell.cx, cell.cz, 1, false, 'modern')[0] : null;
     ethnoSidebar.setDrawerOpen(true);
     ethnoSidebar.setInspectedCell({
       countryName: country ? country.name : '',
       elevation: cell.elevation,
       groups,
+      nearestGenome,
     });
     wake(1.8);
   }
@@ -446,17 +613,34 @@ async function start() {
 
     const ndc = toNdc(e, tmpNdc);
 
-    // 2D Genome Plane click: focus on real gnomAD HGDP+1KG population marker
-    if (morphCurrent > 0.35 && genomeOverlay) {
-      const popHit = genomeOverlay.pickPopulation(ndc, camera, morphCurrent, axisXCurrent, axisZCurrent);
+    // Map-First Genome mode click: pick a 3D pin OR click any country to select a cohort inside it
+    if (mapMode === 'genome' && genomeOverlay && genome) {
+      const popHit = genomeOverlay.pickPopulation(ndc, camera, morphCurrent);
       if (popHit) {
-        genomeOverlay.setSelectedPopulation(popHit.idx, axisXCurrent, axisZCurrent, morphCurrent);
-        rig.flyTo(popHit.pos.x, popHit.pos.z, Math.max(camera.zoom, 2.4));
-      } else {
-        genomeOverlay.setSelectedPopulation(-1, axisXCurrent, axisZCurrent, morphCurrent);
-        hud.setSelectedCountry(null);
+        selectGenomePopulation(popHit.idx, false);
+        wake(1.4);
+        return;
       }
-      wake(1.4);
+      const cell = pick(ndc);
+      if (cell) {
+        const idx = genome.findPopulationForCountry(
+          cell.countryId,
+          cell.cx,
+          cell.cz,
+          genomeEra,
+          genomeOverlay.filterRegionIdx,
+        );
+        if (idx >= 0) {
+          selectGenomePopulation(idx, false);
+          wake(1.4);
+          return;
+        }
+      }
+      genomeOverlay.setSelectedPopulation(-1);
+      genomeSidebar.setSelectedPopulation(-1);
+      selFocusId = 0;
+      if (genomeOverlay.filterRegionIdx < 0) hud.setSelectedCountry(null);
+      wake(1.2);
       return;
     }
 
@@ -465,7 +649,7 @@ async function start() {
       if (cell && cell.focusId) {
         lockFocus(cell);
         inspectEthnoCell(cell);
-      } else if (selFocusId) {
+      } else if (selFocusId || (genomeOverlay && genomeOverlay.hasLocatedPop)) {
         clearSelection();
       } else {
         ethnoSidebar.setInspectedCell(null);
@@ -488,6 +672,8 @@ async function start() {
     else if (e.key === '1') setMapMode('ethnicity');
     else if (e.key === '2') setMapMode('terrain');
     else if (e.key === '3' || e.key === 'g' || e.key === 'G') setMapMode(mapMode === 'genome' ? 'ethnicity' : 'genome');
+    else if (mapMode === 'genome' && (e.key === 'm' || e.key === 'M')) setGenomeEra('modern');
+    else if (mapMode === 'genome' && (e.key === 'a' || e.key === 'A')) setGenomeEra('ancient');
     else if (e.key === 'b' || e.key === 'B') setBordersOn(!bordersOn);
     else if (e.key === 'Escape') clearSelection();
     else if (e.key.startsWith('Arrow')) wake(1.2);
@@ -517,7 +703,6 @@ async function start() {
     lastFrameSec = time;
     shared.uTime.value = time;
 
-    // Smoothly animate Geography <-> 2D Genome Plane morph & PCA plane axis vectors
     if (morphAnim) {
       const rawT = clamp((time - morphAnim.start) / morphAnim.duration, 0, 1);
       morphCurrent = lerp(morphAnim.from, morphAnim.to, easeInOutCubic(rawT));
@@ -527,36 +712,13 @@ async function start() {
       }
     }
     const morphDiff = Math.abs(morphTarget - morphCurrent);
-    const vec4Diff = (a, b) =>
-      Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z) + Math.abs(a.w - b.w);
-    const axisDiff = vec4Diff(axisXCurrent, axisXTarget) + vec4Diff(axisZCurrent, axisZTarget);
-    if (axisDiff > 1e-4) {
-      const k = damp(dt, 5.2);
-      axisXCurrent.lerp(axisXTarget, k);
-      axisZCurrent.lerp(axisZTarget, k);
-      if (vec4Diff(axisXCurrent, axisXTarget) + vec4Diff(axisZCurrent, axisZTarget) < 6e-4) {
-        axisXCurrent.copy(axisXTarget);
-        axisZCurrent.copy(axisZTarget);
-      }
-    }
     shared.uGenomeMorph.value = morphCurrent;
-    shared.uGenomeAxisX.value.copy(axisXCurrent);
-    shared.uGenomeAxisZ.value.copy(axisZCurrent);
-
-    // Fade ocean grid smoothly as voxels glide onto the flat 2D genetic plane
-    const oceanAlpha = 1 - smoothstep(morphCurrent, 0.04, 0.52);
-    ocean.material.opacity = oceanAlpha;
-    ocean.material.depthWrite = oceanAlpha > 0.95;
-    ocean.visible = oceanAlpha > 0.005;
 
     const cam = rig.step(dt, time);
     let didRender = false;
     let keepAnimating = false;
 
     if (terrain) {
-      const inGenomeSpace = morphCurrent > 0.005 || morphTarget > 0.005;
-      terrain.setGenomeMorph(inGenomeSpace);
-
       const terrainActive = terrain.update({
         zoom: camera.zoom,
         zoomGoal: rig.zoomGoal,
@@ -566,24 +728,25 @@ async function start() {
         halfX: cam.halfX,
         halfZ: cam.halfZ,
         time,
-        forceBase: cam.inResetFlight || inGenomeSpace,
+        forceBase: cam.inResetFlight,
       });
 
       let cell = hoverCell;
-      if (morphCurrent > 0.35) {
-        cell = null;
-        if (!pointerInside || dragStart || cam.inFlight) {
+      if (mapMode === 'genome') {
+        if (!pointerInside || dragStart || cam.inFlight || cam.zoomingFast) {
           hoverGnomadPop = null;
-        } else if (pointerDirty || cam.cameraMoved) {
-          const hit = genomeOverlay
-            ? genomeOverlay.pickPopulation(pointer, camera, morphCurrent, axisXCurrent, axisZCurrent)
-            : null;
+          if (genomeOverlay) genomeOverlay.clearHover();
+          cell = null;
+          pointerDirty = false;
+        } else if (pointerDirty || cam.cameraMoved || terrainActive) {
+          const hit = genomeOverlay ? genomeOverlay.pickPopulation(pointer, camera, morphCurrent) : null;
           hoverGnomadPop = hit ? hit.pop : null;
+          cell = hoverGnomadPop ? null : pick(pointer);
           pointerDirty = false;
         }
-        canvas.style.cursor = hoverGnomadPop ? 'pointer' : '';
       } else {
         hoverGnomadPop = null;
+        if (genomeOverlay && genomeOverlay.hoveredPopIdx >= 0) genomeOverlay.clearHover();
         if (!pointerInside || cam.inFlight || cam.zoomingFast) {
           cell = null;
           pointerDirty = false;
@@ -619,12 +782,15 @@ async function start() {
           }
         }
       }
-      if (morphCurrent <= 0.35) {
+
+      if (mapMode === 'genome') {
+        canvas.style.cursor = hoverGnomadPop || hoverCell ? 'pointer' : (selFocusId ? 'zoom-out' : '');
+      } else {
         canvas.style.cursor = hoverCell ? 'pointer' : (selFocusId ? 'zoom-out' : '');
       }
 
-      hoverAmt.target = hoverCell && morphCurrent <= 0.15 ? 1 : 0;
-      if (hoverCell && morphCurrent <= 0.15) {
+      hoverAmt.target = hoverCell && mapMode !== 'genome' ? 1 : 0;
+      if (hoverCell && mapMode !== 'genome') {
         terrain.samplePush(hoverCell.cx, hoverCell.cz, hoverCell.focusId || 0, tmpPush);
         hoverTarget.set(hoverCell.cx + tmpPush.x, hoverCell.cz + tmpPush.y);
         hoverPos.lerp(hoverTarget, damp(dt, 28));
@@ -632,12 +798,18 @@ async function start() {
       shared.uHover.value.copy(hoverPos);
       shared.uHoverAmt.value = Math.max(0, hoverAmt.step(dt));
 
-      // Unified hover isolation, plate lift, harmonic parting, and click-to-lock (paused in 3D Genome Cloud)
-      const targetFocusId = morphCurrent > 0.15 ? 0 : (selFocusId || (hoverCell?.focusId || 0));
+      // Unified hover isolation, plate lift, harmonic parting, and click-to-lock
+      // Disabled in Genome Map mode so terrain stays completely stationary under pins & DNA arcs
+      let targetFocusId = 0;
+      let lockedTarget = 0;
+      if (mapMode !== 'genome') {
+        targetFocusId = selFocusId || (hoverCell?.focusId || 0);
+        lockedTarget = selFocusId > 0 ? 1 : 0;
+      }
+
       if (targetFocusId > 0) shared.uFocusCountry.value = targetFocusId;
 
       const focusTarget = targetFocusId > 0 ? 1 : 0;
-      const lockedTarget = morphCurrent > 0.15 ? 0 : (selFocusId > 0 ? 1 : 0);
       const seamTarget = bordersOn ? 1 : 0;
 
       shared.uFocusAmt.value = lerp(shared.uFocusAmt.value, focusTarget, damp(dt, targetFocusId > 0 ? 11 : 7.5));
@@ -695,7 +867,7 @@ async function start() {
       const pushSettling = terrain.updatePush(dt, targetFocusId, basePush);
 
       const pulse = 0.9 + 0.1 * Math.sin(time * 4.2);
-      hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell && morphCurrent < 0.15;
+      hoverHalo.visible = shared.uHoverAmt.value > 0.01 && !!hoverCell && mapMode !== 'genome';
       if (hoverHalo.visible) {
         const s = hoverCell.scale;
         const bs = hoverCell.baseScale || s;
@@ -710,26 +882,27 @@ async function start() {
         hoverHalo.material.color.copy(tmpColor);
       }
 
+      let overlayAnimating = false;
       if (genomeOverlay) {
-        genomeOverlay.update({
+        const res = genomeOverlay.update({
           morph: morphCurrent,
-          axisX: axisXCurrent,
-          axisZ: axisZCurrent,
-          planeId: activePlaneId,
           camera,
+          targetX: controls.target.x,
+          terrainLevel: terrain.currentLevel,
+          dt,
+          time,
         });
+        overlayAnimating = !!(res && res.animating);
       }
 
       hud.updateScale(controls.target.z, terrain.scale, {
         morph: morphCurrent,
-        planeId: activePlaneId,
-        genomeMeta: genome ? genome.atlas.meta : null,
+        genomeLayer: genome ? genome.getLayer(genomeEra) : null,
       });
 
       tooltip.update({
         cell: hoverCell,
         gnomadPop: hoverGnomadPop,
-        regionsById,
         countriesById: terrain.countriesById,
         ethnoLayer: mapMode === 'ethnicity' ? ethnoLayer : null,
         genome,
@@ -740,9 +913,8 @@ async function start() {
 
       const settlingModes =
         pushSettling ||
-        cam.tiltSettling ||
+        overlayAnimating ||
         morphDiff > 1e-4 ||
-        axisDiff > 1e-4 ||
         Math.abs(shared.uBorderSeam.value - seamTarget) > 0.004 ||
         Math.abs(shared.uFocusAmt.value - focusTarget) > 0.005 ||
         Math.abs(shared.uLockedAmt.value - lockedTarget) > 0.005;
@@ -757,6 +929,7 @@ async function start() {
         settlingModes ||
         shared.uFocusAmt.value > 0.005 ||
         hoverHalo.visible ||
+        (mapMode === 'genome' && genomeOverlay && (genomeOverlay.hoveredPopIdx >= 0 || genomeOverlay.selectedPopIdx >= 0)) ||
         time - shared.uRipple.value.z < 3 ||
         time - shared.uModeWave.value.z < 0.75 ||
         time - terrain.appearTime < 1.2;
@@ -806,26 +979,19 @@ async function start() {
   ethnoLayer = loadedEthno;
   genome = loadedGenome;
 
-  // Bind real gnomAD HGDP+1KG PCA DataTextures to GPU voxel shaders
-  shared.uPca123.value = genome.pca123Tex;
-  shared.uPca456.value = genome.pca456Tex;
-  regionsById = Object.fromEntries(genome.atlas.regions.map(r => [r.id, r]));
+  // Bind all Modern & Ancient cohorts to their real underlying Country & terrain surface elevation
+  genome.bindTerrain(terrain);
+  genomeSidebar.setData(genome);
+  genomeSidebar.setEraMode(genomeEra);
+  hud.setGenomeEraUi(genomeEra);
 
   genomeOverlay = createGenomeOverlay({
     scene,
-    atlas: genome.atlas,
-    onSelectRegion(region) {
-      genomeOverlay.getRegionPlanePos(region, axisXCurrent, axisZCurrent, tmpFocusVec);
-      rig.flyTo(tmpFocusVec.x, tmpFocusVec.z, 2.1);
+    genome,
+    onSelectPopulation(pop, idx) {
+      genomeSidebar.setSelectedPopulation(idx);
       hud.setSelectedCountry({
-        name: `${region.name} · ${region.n.toLocaleString()} genomes`,
-        hexColor: region.color,
-      });
-      wake(1.6);
-    },
-    onSelectPopulation(pop) {
-      hud.setSelectedCountry({
-        name: `${pop.id} · ${pop.region} (n=${pop.n})`,
+        name: chipLabelForPop(pop),
         hexColor: pop.color,
       });
       wake(1.2);

@@ -108,26 +108,6 @@
       <div id="ethno-layer-list" class="ethno-layer-list"></div>
     </section>
 
-    <section class="ethno-section ethno-search-section" aria-label="Search groups">
-      <div class="ethno-search-wrap">
-        <svg class="ethno-search-icon" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-          <circle cx="9" cy="9" r="6"/>
-          <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
-        </svg>
-        <input id="ethno-search" type="search" placeholder="Search language, group, ISO…" autocomplete="off" aria-label="Search ethnic or linguistic groups">
-        <button id="ethno-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
-      </div>
-      <div id="ethno-search-results" class="ethno-search-results" aria-hidden="true" inert></div>
-      <div id="ethno-active-filter-wrap" class="collapsible" aria-hidden="true" inert>
-        <div class="collapsible-inner">
-          <div id="ethno-active-filter" class="ethno-active-filter">
-            <span id="ethno-active-filter-label"></span>
-            <button id="ethno-active-filter-clear" type="button">Clear</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <div id="ethno-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
       <div class="collapsible-inner">
         <section id="ethno-inspector" class="ethno-section ethno-inspector" aria-label="Selected location groups">
@@ -137,19 +117,58 @@
           </div>
           <p id="ethno-inspector-head" class="ethno-inspector-meta"></p>
           <div id="ethno-inspector-list" class="ethno-inspector-list"></div>
+          <div id="ethno-genome-link" class="ethno-genome-link" hidden></div>
+        </section>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Collapsible Genome Atlas Explorer Drawer -->
+  <aside id="genome-drawer" class="panel ui-chrome" aria-label="Genome atlas explorer" aria-hidden="true" inert>
+    <div class="ethno-header">
+      <div class="ethno-title-group">
+        <h1 class="ethno-title">Genome Atlas</h1>
+        <p id="genome-summary" class="ethno-summary">Loading AADR v66.p1…</p>
+      </div>
+      <button id="genome-drawer-close" class="icon-btn" type="button" aria-label="Collapse genome panel" title="Collapse panel">×</button>
+    </div>
+
+    <section class="ethno-section genome-search-section" aria-label="Search genome populations">
+      <div class="ethno-search-wrap">
+        <svg class="ethno-search-icon" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="9" cy="9" r="6"/>
+          <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
+        </svg>
+        <input id="genome-search" class="atlas-search-input" type="search" placeholder="Search population, country, code…" autocomplete="off" aria-label="Search gnomAD populations and countries">
+        <button id="genome-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
+      </div>
+      <div id="genome-search-results" class="ethno-search-results" aria-hidden="true" inert></div>
+      <div id="genome-active-filter-wrap" class="collapsible" aria-hidden="true" inert>
+        <div class="collapsible-inner">
+          <div id="genome-active-filter" class="ethno-active-filter">
+            <span id="genome-active-filter-label"></span>
+            <button id="genome-active-filter-clear" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="genome-inspector-wrap" class="collapsible collapsible-inspector" aria-hidden="true" inert>
+      <div class="collapsible-inner">
+        <section class="ethno-section ethno-inspector" aria-label="Selected population cohort">
+          <div class="ethno-row-head">
+            <h2 class="ethno-section-heading">Population Cohort</h2>
+            <button id="genome-inspector-clear" class="ethno-text-btn" type="button">Dismiss</button>
+          </div>
+          <div id="genome-inspector-body"></div>
         </section>
       </div>
     </div>
 
-    <section class="ethno-section ethno-legend-section" aria-label="Language family legend">
-      <h2 id="ethno-legend-title" class="ethno-section-heading">Language Families</h2>
-      <div id="ethno-legend-list" class="ethno-legend-list"></div>
+    <section class="ethno-section ethno-legend-section" aria-label="Genetic super-regions and eras">
+      <h2 id="genome-region-heading" class="ethno-section-heading">Super-Regions · AADR v66.p1</h2>
+      <div id="genome-region-list" class="ethno-legend-list"></div>
     </section>
-
-    <footer class="ethno-footer">
-      <span>IMB (2026) · GeoEPR 2023 · Glottolog v5.4 · Native Land Digital.</span>
-      <span>gnomAD HGDP+1KG v3.1.2 (4,119 QC-pass genomes · 78 populations).</span>
-    </footer>
   </aside>
 
   <div id="top-hud" class="ui-chrome">
@@ -165,12 +184,10 @@
   </div>
 
   <nav class="panel controls-nav ui-chrome" aria-label="Map and genome controls">
-    <div id="genome-cloud-tools" class="genome-cloud-tools" aria-hidden="true" inert>
-      <div class="genome-seg" role="group" aria-label="2D PCA plane">
-        <button class="genome-seg-btn active" type="button" data-pca-plane="pc12" aria-pressed="true" title="PC1 × PC2 (Global Out-of-Africa &amp; Eurasia–East Asia)">PC1×2</button>
-        <button class="genome-seg-btn" type="button" data-pca-plane="pc13" aria-pressed="false" title="PC1 × PC3 (Separates Americas from East Asia)">PC1×3</button>
-        <button class="genome-seg-btn" type="button" data-pca-plane="pc23" aria-pressed="false" title="PC2 × PC3 (Eurasia, Oceania, East Asia &amp; Americas)">PC2×3</button>
-        <button class="genome-seg-btn" type="button" data-pca-plane="pc25" aria-pressed="false" title="PC2 × PC5 (Separates Central/South Asia &amp; Oceania)">PC2×5</button>
+    <div id="genome-era-tools" class="genome-era-tools" aria-hidden="true" inert>
+      <div class="genome-seg" role="group" aria-label="Genome dataset layer">
+        <button class="genome-seg-btn active" type="button" data-genome-era="modern" aria-pressed="true" title="Modern populations (AADR v66.p1)">Modern</button>
+        <button class="genome-seg-btn" type="button" data-genome-era="ancient" aria-pressed="false" title="Ancient archaeological DNA (AADR v66.p1)">Ancient</button>
       </div>
       <span class="nav-sep" aria-hidden="true"></span>
     </div>
@@ -187,6 +204,27 @@
     <button id="minus" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
     <button id="reset" type="button" aria-label="Reset view" title="Reset view (0)">⌂</button>
   </nav>
+
+  <!-- Quiet Bottom-Right Data Sources Trigger & Popover -->
+  <div id="sources-control" class="sources-control ui-chrome">
+    <div id="sources-popover" class="panel sources-popover" role="dialog" aria-label="Dataset sources and notes" aria-hidden="true" inert>
+      <div class="sources-group">
+        <div class="sources-label">Ethno-Map &amp; Languages</div>
+        <p class="sources-copy">IMB Open Data (2026) · ETH Zurich GeoEPR 2023 · Glottolog v5.4 · Native Land Digital.</p>
+      </div>
+      <div class="sources-group">
+        <div class="sources-label">Genome Atlas · AADR v66.p1</div>
+        <p class="sources-copy">Allen Ancient DNA Resource v66.p1 (Harvard Dataverse V14, June 2026: SGDP + HGDP + 1000G + Human Origins + ancient DNA) joined with Global25 25-D PCA — 460 modern populations and 1,159 dated ancient cohorts.</p>
+      </div>
+    </div>
+    <button id="sources-toggle" class="panel sources-btn" type="button" aria-expanded="false" aria-controls="sources-popover">
+      <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <circle cx="10" cy="10" r="7.5"/>
+        <path d="M10 9v4.5M10 6.2h.01" stroke-linecap="round"/>
+      </svg>
+      <span>Sources</span>
+    </button>
+  </div>
 
   <div id="tooltip" class="panel card" role="tooltip">
     <div class="row country-row" data-country-row><span class="country-dot"></span><strong data-country></strong></div>
