@@ -35,6 +35,7 @@ export function createLanguagesSidebar({
   onFilterChange,
   onSelectCountry,
   onToggleCountryAreas,
+  onOpenLanguageGuide,
   onCloseDrawer,
 }) {
   const drawerEl = document.querySelector('#languages-drawer');
@@ -47,17 +48,19 @@ export function createLanguagesSidebar({
   const searchResultsEl = document.querySelector('#languages-search-results');
   const filterWrapEl = document.querySelector('#languages-active-filter-wrap');
   const filterLabelEl = document.querySelector('#languages-active-filter-label');
+  const filterGuideBtn = document.querySelector('#languages-active-filter-guide');
   const filterClearBtn = document.querySelector('#languages-active-filter-clear');
   const inspectorHeadEl = document.querySelector('#languages-inspector-head');
   const countryAreasBtn = document.querySelector('#languages-country-areas-toggle');
   const countryAreasLabelEl = document.querySelector('#languages-country-areas-label');
   const inspectorListEl = document.querySelector('#languages-inspector-list');
+  const legendSectionEl = document.querySelector('#languages-legend-section');
   const legendHeadingEl = document.querySelector('#languages-legend-heading');
   const legendListEl = document.querySelector('#languages-legend-list');
 
   let dataset = null;
   let areaIndex = null;
-  let colorMode = 'primary';
+  let colorMode = 'areas';
   let filter = { langCode: '', familyName: '', diversityBand: '' };
   let inspectedCountry = null;
   let showCountryAreas = true;
@@ -183,6 +186,14 @@ export function createLanguagesSidebar({
     });
   }
 
+  if (filterGuideBtn) {
+    filterGuideBtn.addEventListener('click', () => {
+      if (filter.langCode && onOpenLanguageGuide) {
+        onOpenLanguageGuide(filter.langCode);
+      }
+    });
+  }
+
   if (filterClearBtn) {
     filterClearBtn.addEventListener('click', () => {
       if (onFilterChange) onFilterChange({ langCode: '', familyName: '', diversityBand: '' });
@@ -191,6 +202,12 @@ export function createLanguagesSidebar({
 
   if (inspectorListEl) {
     inspectorListEl.addEventListener('click', e => {
+      const learnBtn = e.target.closest('button[data-learn-lang]');
+      if (learnBtn) {
+        const learnCode = learnBtn.dataset.learnLang;
+        if (learnCode && onOpenLanguageGuide) onOpenLanguageGuide(learnCode);
+        return;
+      }
       const btn = e.target.closest('button[data-lang-code]');
       if (!btn) return;
       const code = btn.dataset.langCode;
@@ -244,6 +261,9 @@ export function createLanguagesSidebar({
     if (label) {
       filterLabelEl.textContent = label;
     }
+    if (filterGuideBtn) {
+      filterGuideBtn.hidden = !filter.langCode;
+    }
     setOpenState(filterWrapEl, !!label);
   }
 
@@ -265,6 +285,14 @@ export function createLanguagesSidebar({
 
   function renderLegend() {
     if (!legendListEl || !legendHeadingEl || !dataset) return;
+
+    if (colorMode === 'areas') {
+      if (legendSectionEl) legendSectionEl.hidden = true;
+      legendListEl.innerHTML = '';
+      return;
+    }
+
+    if (legendSectionEl) legendSectionEl.hidden = false;
 
     if (colorMode === 'family') {
       legendHeadingEl.textContent = `Language Families · Glottolog v${dataset.meta.glottologVersion || '5.4'}`;
@@ -311,29 +339,6 @@ export function createLanguagesSidebar({
             <span class="ethno-swatch" style="--sw:${band.color}"></span>
             <span class="ethno-legend-name">${escapeHtml(band.label)}</span>
             <span class="ethno-legend-count">${band.countryCount}</span>
-          </button>
-        `;
-      }).join('');
-      return;
-    }
-
-    if (colorMode === 'areas') {
-      legendHeadingEl.textContent = 'Regional Spoken Areas · Census + IMB 2026';
-      const majorLangs = dataset.languagesList.filter(l => l.primaryCountryCount > 0 || l.countryCount >= 4);
-      legendListEl.innerHTML = majorLangs.map(lang => {
-        const active = filter.langCode === lang.code;
-        return `
-          <button
-            type="button"
-            class="ethno-legend-row${active ? ' active' : ''}"
-            data-legend-type="language"
-            data-legend-key="${escapeHtml(lang.code)}"
-            aria-pressed="${active}"
-            title="${escapeHtml(`${lang.name} (${lang.family}) — highlight spoken areas across ${lang.countryCount} countries`)}"
-          >
-            <span class="ethno-swatch" style="--sw:${lang.color}"></span>
-            <span class="ethno-legend-name">${escapeHtml(lang.name)}</span>
-            <span class="ethno-legend-count">${lang.countryCount}</span>
           </button>
         `;
       }).join('');
@@ -412,23 +417,38 @@ export function createLanguagesSidebar({
         ? `Highlight sub-national areas speaking ${lang.name}`
         : `Highlight countries speaking ${lang.name} (no dedicated sub-national polygon in ${c.name})`;
       return `
-        <button
-          type="button"
+        <div
           class="ethno-inspect-card lang-inspect-card${isFocused ? ' active' : ''}"
           style="--i:${Math.min(idx, 6)}; --lang-sw:${color}"
-          data-lang-code="${escapeHtml(lang.code)}"
-          title="${escapeHtml(tooltipTitle)}"
         >
-          <div class="ethno-inspect-top">
-            <span class="ethno-swatch" style="--sw:${color}"></span>
-            <span class="ethno-inspect-name">${escapeHtml(lang.name)}</span>
-            <span class="lang-inspect-pct">${escapeHtml(pctLabel)}</span>
-          </div>
-          <div class="ethno-inspect-branch">${escapeHtml(metaParts.join(' · '))}</div>
-          <div class="lang-bar-track" aria-hidden="true">
-            <span class="lang-bar-fill" style="width:${barWidth.toFixed(1)}%"></span>
-          </div>
-        </button>
+          <button
+            type="button"
+            class="lang-inspect-main"
+            data-lang-code="${escapeHtml(lang.code)}"
+            title="${escapeHtml(tooltipTitle)}"
+          >
+            <div class="ethno-inspect-top">
+              <span class="ethno-swatch" style="--sw:${color}"></span>
+              <span class="ethno-inspect-name">${escapeHtml(lang.name)}</span>
+              <span class="lang-inspect-pct">${escapeHtml(pctLabel)}</span>
+            </div>
+            <div class="ethno-inspect-branch">${escapeHtml(metaParts.join(' · '))}</div>
+            <div class="lang-bar-track" aria-hidden="true">
+              <span class="lang-bar-fill" style="width:${barWidth.toFixed(1)}%"></span>
+            </div>
+          </button>
+          <button
+            type="button"
+            class="lang-learn-btn"
+            data-learn-lang="${escapeHtml(lang.code)}"
+            aria-label="Open ${escapeHtml(lang.name)} guide"
+            title="Open ${escapeHtml(lang.name)} guide"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 6l6 6-6 6"/>
+            </svg>
+          </button>
+        </div>
       `;
     }).join('');
 
@@ -459,7 +479,7 @@ export function createLanguagesSidebar({
   }
 
   function setColorMode(nextMode) {
-    colorMode = (nextMode === 'areas' || nextMode === 'family' || nextMode === 'diversity') ? nextMode : 'primary';
+    colorMode = nextMode === 'family' ? 'family' : 'areas';
     for (const btn of modeBtns) {
       const active = btn.dataset.langColorMode === colorMode;
       btn.classList.toggle('active', active);

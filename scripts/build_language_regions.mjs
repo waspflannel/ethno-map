@@ -264,42 +264,125 @@ function resolveAdmin1Rule(props) {
     return { primary: 'en', secondary: '', mode: 'fill' };
   }
 
-  // ---------- INDIA (Census of India — all 36 States & Union Territories) ----------
+  // ---------- INDIA (Census of India + IMB 2026 Regional & Indigenous Languages) ----------
   if (cc === 'IN') {
     const INDIA_STATES = {
       'IN-GA': { primary: 'kok', secondary: 'mr', mode: 'override' }, // Goa: Konkani official majority
-      'IN-MH': { primary: 'mr', secondary: 'hi', mode: 'override', preserveCodes: new Set(['kok', 'bhb']) }, // Maharashtra: Marathi (+ Konkan coast Konkani)
-      'IN-KA': { primary: 'kn', secondary: '', mode: 'override', preserveCodes: new Set(['kok', 'tcy']) }, // Karnataka: Kannada (+ coastal Konkani & Tulu)
-      'IN-TN': { primary: 'ta', secondary: '', mode: 'override' }, // Tamil Nadu: Tamil
-      'IN-PY': { primary: 'ta', secondary: '', mode: 'override' }, // Puducherry: Tamil
-      'IN-KL': { primary: 'ml', secondary: '', mode: 'override' }, // Kerala: Malayalam
-      'IN-LD': { primary: 'ml', secondary: '', mode: 'override' }, // Lakshadweep: Malayalam
-      'IN-AP': { primary: 'te', secondary: '', mode: 'override' }, // Andhra Pradesh: Telugu
-      'IN-TG': { primary: 'te', secondary: 'ur', mode: 'override' }, // Telangana: Telugu (+ Urdu)
-      'IN-GJ': { primary: 'gu', secondary: '', mode: 'override', preserveCodes: new Set(['kfr', 'bhb']) }, // Gujarat: Gujarati
-      'IN-DH': { primary: 'gu', secondary: 'hi', mode: 'override' }, // DNH & DD: Gujarati
-      'IN-OR': { primary: 'or', secondary: '', mode: 'override', preserveCodes: new Set(['sat', 'kui', 'kru', 'hoc']) }, // Odisha: Odia
-      'IN-WB': { primary: 'bn', secondary: '', mode: 'override', preserveCodes: new Set(['sat', 'ne']) }, // West Bengal: Bengali
-      'IN-TR': { primary: 'bn', secondary: 'trp', mode: 'override', preserveCodes: new Set(['trp']) }, // Tripura: Bengali / Kokborok
-      'IN-PB': { primary: 'pa', secondary: '', mode: 'override' }, // Punjab: Punjabi
-      'IN-AS': { primary: 'as', secondary: 'bn', mode: 'override', preserveCodes: new Set(['brx', 'bn']) }, // Assam: Assamese (+ Bodo/Bengali)
-      'IN-MN': { primary: 'mni', secondary: '', mode: 'override' }, // Manipur: Manipuri (Meitei)
-      'IN-MZ': { primary: 'lus', secondary: '', mode: 'override' }, // Mizoram: Mizo
-      'IN-ML': { primary: 'kha', secondary: 'grt', mode: 'override', preserveCodes: new Set(['grt', 'kha']) }, // Meghalaya: Khasi & Garo
-      'IN-SK': { primary: 'ne', secondary: '', mode: 'override', preserveCodes: new Set(['lep', 'sip']) }, // Sikkim: Nepali
-      'IN-JK': { primary: 'ks', secondary: 'doi', mode: 'override', preserveCodes: new Set(['doi', 'ks', 'pnb', 'lah']) }, // J&K: Kashmiri / Dogri
-      'IN-LA': { primary: 'lbj', secondary: 'bo', mode: 'override', preserveCodes: new Set(['lbj', 'bft', 'bo']) }, // Ladakh: Ladakhi / Balti
-      'IN-UP': { primary: 'hi', secondary: 'ur', mode: 'override', preserveCodes: new Set(['bho', 'awa']) }, // Uttar Pradesh: Hindi (+ Urdu/Bhojpuri/Awadhi)
-      'IN-BR': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['mai', 'bho', 'mag']) }, // Bihar: Hindi / Maithili / Bhojpuri / Magahi
-      'IN-MP': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['bhb', 'gon', 'gno']) }, // Madhya Pradesh: Hindi
-      'IN-RJ': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['rwr', 'mwr', 'raj', 'mup', 'bgq']) }, // Rajasthan: Hindi / Rajasthani
-      'IN-HR': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['bgc']) }, // Haryana: Hindi / Haryanvi
-      'IN-HP': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['xnr', 'kfy']) }, // Himachal Pradesh: Hindi / Pahari
-      'IN-UT': { primary: 'hi', secondary: '', mode: 'override', preserveCodes: new Set(['kfy', 'gbm']) }, // Uttarakhand: Hindi / Garhwali / Kumaoni
-      'IN-JH': { primary: 'hi', secondary: 'sat', mode: 'override', preserveCodes: new Set(['sat', 'hoc', 'kru', 'unr', 'bn']) }, // Jharkhand: Hindi / Santali
-      'IN-CT': { primary: 'hi', secondary: 'hne', mode: 'override', preserveCodes: new Set(['hne', 'gno']) }, // Chhattisgarh: Hindi / Chhattisgarhi
-      'IN-DL': { primary: 'hi', secondary: 'pa', mode: 'override' }, // Delhi: Hindi
-      'IN-CH': { primary: 'hi', secondary: 'pa', mode: 'override' }, // Chandigarh: Hindi / Punjabi
+      'IN-MH': {
+        primary: 'mr', secondary: 'hi', mode: 'override',
+        regionalCodes: new Set(['kok', 'vav', 'khn', 'kfq', 'kfb', 'mrr', 'pch', 'bhb']),
+        top2OnlyCodes: new Set(['bhb']),
+      },
+      'IN-KA': {
+        primary: 'kn', secondary: '', mode: 'override',
+        regionalCodes: new Set(['kok', 'tcy', 'kfa']),
+      },
+      'IN-TN': {
+        primary: 'ta', secondary: '', mode: 'override',
+        regionalCodes: new Set(['saz']),
+      },
+      'IN-PY': { primary: 'ta', secondary: '', mode: 'override' },
+      'IN-KL': { primary: 'ml', secondary: '', mode: 'override' },
+      'IN-LD': { primary: 'ml', secondary: '', mode: 'override' },
+      'IN-AP': {
+        primary: 'te', secondary: '', mode: 'override',
+        regionalCodes: new Set(['kff', 'kfc', 'kxv', 'srb', 'yeu', 'bfw']),
+      },
+      'IN-TG': {
+        primary: 'te', secondary: 'ur', mode: 'override',
+        regionalCodes: new Set(['kff', 'kfb', 'mrr', 'yeu']),
+      },
+      'IN-GJ': {
+        primary: 'gu', secondary: '', mode: 'override',
+        regionalCodes: new Set(['kfr', 'wbr', 'vav', 'cdi', 'rtw', 'bhb']),
+        top2OnlyCodes: new Set(['bhb']),
+      },
+      'IN-DH': { primary: 'gu', secondary: 'hi', mode: 'override' },
+      'IN-OR': {
+        primary: 'or', secondary: '', mode: 'override',
+        regionalCodes: new Set(['sat', 'srb', 'kxv', 'kui', 'kru', 'hoc', 'unx', 'unr', 'bfw', 'bdv', 'bgw', 'khr', 'jun', 'sck', 'uki']),
+      },
+      'IN-WB': {
+        primary: 'bn', secondary: '', mode: 'override',
+        regionalCodes: new Set(['sat', 'ne', 'sck', 'kru', 'unx', 'unr', 'rah']),
+      },
+      'IN-TR': {
+        primary: 'bn', secondary: 'trp', mode: 'override',
+        regionalCodes: new Set(['trp', 'ria', 'bpy']),
+      },
+      'IN-PB': {
+        primary: 'pa', secondary: '', mode: 'override',
+        regionalCodes: new Set(['doi', 'bgc']),
+      },
+      'IN-AS': {
+        primary: 'as', secondary: 'bn', mode: 'override',
+        regionalCodes: new Set(['brx', 'bn', 'mrg', 'rah', 'ajz', 'mjw', 'bpy', 'aio', 'xac', 'nzm', 'nst']),
+        top2OnlyCodes: new Set(['bn']),
+      },
+      'IN-MN': {
+        primary: 'mni', secondary: '', mode: 'fill',
+      },
+      'IN-MZ': {
+        primary: 'lus', secondary: '', mode: 'fill',
+      },
+      'IN-ML': {
+        primary: 'kha', secondary: 'grt', mode: 'override',
+        regionalCodes: new Set(['grt', 'kha', 'pbv', 'rah']),
+      },
+      'IN-SK': {
+        primary: 'ne', secondary: '', mode: 'override',
+        regionalCodes: new Set(['lep', 'sip', 'mgp']),
+      },
+      'IN-JK': {
+        primary: 'ks', secondary: 'doi', mode: 'override',
+        regionalCodes: new Set(['doi', 'dgo', 'gju', 'ks', 'scl', 'pnb', 'lah']),
+      },
+      'IN-LA': {
+        primary: 'lbj', secondary: 'bo', mode: 'override',
+        regionalCodes: new Set(['lbj', 'bft', 'bo', 'scl']),
+      },
+      'IN-UP': {
+        primary: 'hi', secondary: 'ur', mode: 'override',
+        regionalCodes: new Set(['bho', 'awa', 'bns', 'bra', 'tkb']),
+      },
+      'IN-BR': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['mai', 'bho', 'mag', 'anp', 'sat', 'mkb']),
+      },
+      'IN-MP': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['mup', 'bns', 'bfy', 'noe', 'kfq', 'mrr', 'gon', 'gno', 'bhb', 'pch']),
+        top2OnlyCodes: new Set(['bhb']),
+      },
+      'IN-RJ': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['rwr', 'mwr', 'mtr', 'dhd', 'hoj', 'swv', 'wbr', 'bgq', 'bhb', 'gas']),
+        top2OnlyCodes: new Set(['bhb']),
+      },
+      'IN-HR': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['bgc', 'pa']),
+        top2OnlyCodes: new Set(['pa']),
+      },
+      'IN-HP': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['kfs', 'xnr', 'mjl', 'gbk', 'cdh', 'kfx', 'kfk', 'gju', 'doi']),
+      },
+      'IN-UT': {
+        primary: 'hi', secondary: '', mode: 'override',
+        regionalCodes: new Set(['gbm', 'kfy', 'cdn', 'tkb', 'gju']),
+      },
+      'IN-JH': {
+        primary: 'hi', secondary: 'sat', mode: 'override',
+        regionalCodes: new Set(['sat', 'hoc', 'kru', 'unr', 'unx', 'sck', 'khr', 'mag', 'bho', 'anp', 'bn', 'mkb']),
+        top2OnlyCodes: new Set(['bn']),
+      },
+      'IN-CT': {
+        primary: 'hi', secondary: 'hne', mode: 'override',
+        regionalCodes: new Set(['hne', 'hlb', 'bgw', 'mrr', 'gno', 'kru', 'sck', 'khr', 'kyw']),
+      },
+      'IN-DL': { primary: 'hi', secondary: 'pa', mode: 'override' },
+      'IN-CH': { primary: 'hi', secondary: 'pa', mode: 'override' },
       'IN-NL': { primary: 'en', secondary: '', mode: 'fill' }, // Nagaland: preserve rich Naga diversity
       'IN-AR': { primary: 'hi', secondary: '', mode: 'fill' }, // Arunachal Pradesh: preserve tribal languages
       'IN-AN': { primary: 'bn', secondary: 'hi', mode: 'fill' }, // Andaman & Nicobar
@@ -504,7 +587,8 @@ function resolveAdmin1Rule(props) {
   return null;
 }
 
-// Supplemental metadata for a few regional Admin-1 languages absent from CLDR's top-spoken table
+// Supplemental canonical metadata for regional Admin-1 & South Asian languages absent from CLDR's top-spoken table
+// (prevents caste/religious IMB group names from leaking as language labels and keeps distinct regional languages separate)
 const EXTRA_LANG_META = {
   lus: { name: 'Mizo', family: 'Sino-Tibetan', color: '#e0604c', iso3: 'lus' },
   lbj: { name: 'Ladakhi', family: 'Sino-Tibetan', color: '#d45870', iso3: 'lbj' },
@@ -512,6 +596,61 @@ const EXTRA_LANG_META = {
   sip: { name: 'Sikkimese', family: 'Sino-Tibetan', color: '#cf5a68', iso3: 'sip' },
   gbm: { name: 'Garhwali', family: 'Indo-European', color: '#d98842', iso3: 'gbm' },
   bft: { name: 'Balti', family: 'Sino-Tibetan', color: '#c85e78', iso3: 'bft' },
+  dhd: { name: 'Dhundari', family: 'Indo-European', color: '#e6a83a', iso3: 'dhd', preferDirect: true },
+  mup: { name: 'Malvi', family: 'Indo-European', color: '#c45e38', iso3: 'mup', preferDirect: true },
+  bgq: { name: 'Bagri', family: 'Indo-European', color: '#e0be4c', iso3: 'bgq', preferDirect: true },
+  bns: { name: 'Bundeli', family: 'Indo-European', color: '#cf5842', iso3: 'bns' },
+  anp: { name: 'Angika', family: 'Indo-European', color: '#e39658', iso3: 'anp' },
+  kfs: { name: 'Bilaspuri Pahari', family: 'Indo-European', color: '#cfa346', iso3: 'kfs' },
+  mjl: { name: 'Mandeali', family: 'Indo-European', color: '#bf7c48', iso3: 'mjl' },
+  cdh: { name: 'Chambeali', family: 'Indo-European', color: '#d9a85c', iso3: 'cdh' },
+  kfx: { name: 'Kullu Pahari', family: 'Indo-European', color: '#c29242', iso3: 'kfx' },
+  gbk: { name: 'Gaddi', family: 'Indo-European', color: '#dba952', iso3: 'gbk' },
+  kfk: { name: 'Kinnauri', family: 'Sino-Tibetan', color: '#c95f76', iso3: 'kfk' },
+  cdn: { name: 'Chaudangsi', family: 'Sino-Tibetan', color: '#ba637c', iso3: 'cdn' },
+  tkb: { name: 'Buksa', family: 'Indo-European', color: '#c77f4e', iso3: 'tkb' },
+  scl: { name: 'Shina', family: 'Indo-European', color: '#b87654', iso3: 'scl' },
+  vav: { name: 'Varli', family: 'Indo-European', color: '#d46648', iso3: 'vav' },
+  hlb: { name: 'Halbi', family: 'Indo-European', color: '#df8c48', iso3: 'hlb' },
+  bgw: { name: 'Bhatri', family: 'Indo-European', color: '#c46246', iso3: 'bgw' },
+  bdv: { name: 'Bodo Parja', family: 'Indo-European', color: '#d98a58', iso3: 'bdv' },
+  kyw: { name: 'Kudmali', family: 'Indo-European', color: '#cf964a', iso3: 'kyw' },
+  mkb: { name: 'Mal Paharia', family: 'Indo-European', color: '#ba7748', iso3: 'mkb' },
+  rtw: { name: 'Rathawi', family: 'Indo-European', color: '#d88b48', iso3: 'rtw' },
+  cdi: { name: 'Chodri', family: 'Indo-European', color: '#cf9546', iso3: 'cdi' },
+  gas: { name: 'Garasia', family: 'Indo-European', color: '#de9d46', iso3: 'gas' },
+  unx: { name: 'Munda', family: 'Austroasiatic', color: '#45b874', iso3: 'unx' },
+  srb: { name: 'Sora', family: 'Austroasiatic', color: '#3aa668', iso3: 'srb' },
+  kfq: { name: 'Korku', family: 'Austroasiatic', color: '#54c47a', iso3: 'kfq' },
+  khr: { name: 'Kharia', family: 'Austroasiatic', color: '#3fb382', iso3: 'khr' },
+  bfw: { name: 'Bonda (Gadaba)', family: 'Austroasiatic', color: '#349c6e', iso3: 'bfw' },
+  jun: { name: 'Juang', family: 'Austroasiatic', color: '#4ec496', iso3: 'jun' },
+  pbv: { name: 'Pnar', family: 'Austroasiatic', color: '#58b884', iso3: 'pbv' },
+  kxv: { name: 'Kuvi', family: 'Dravidian', color: '#c9528b', iso3: 'kxv' },
+  mrr: { name: 'Maria Gondi', family: 'Dravidian', color: '#b856a8', iso3: 'mrr' },
+  pch: { name: 'Pardhan Gondi', family: 'Dravidian', color: '#d660a0', iso3: 'pch' },
+  kfb: { name: 'Kolami', family: 'Dravidian', color: '#a8559e', iso3: 'kfb' },
+  kff: { name: 'Koya', family: 'Dravidian', color: '#e06c8e', iso3: 'kff' },
+  kfc: { name: 'Konda-Dora', family: 'Dravidian', color: '#c44b7a', iso3: 'kfc' },
+  yeu: { name: 'Yerukula', family: 'Dravidian', color: '#d45a9e', iso3: 'yeu' },
+  uki: { name: 'Kui', family: 'Dravidian', color: '#b44c8c', iso3: 'uki' },
+  adi: { name: 'Adi', family: 'Sino-Tibetan', color: '#d95b5b', iso3: 'adi' },
+  adl: { name: 'Galo', family: 'Sino-Tibetan', color: '#e06e5a', iso3: 'adl' },
+  mrg: { name: 'Mishing', family: 'Sino-Tibetan', color: '#cf5368', iso3: 'mrg' },
+  ria: { name: 'Riang (Bru)', family: 'Sino-Tibetan', color: '#d66574', iso3: 'ria' },
+  nbu: { name: 'Rongmei Naga', family: 'Sino-Tibetan', color: '#cc5260', iso3: 'nbu' },
+  rah: { name: 'Rabha', family: 'Sino-Tibetan', color: '#c45c7a', iso3: 'rah' },
+  ajz: { name: 'Amri Karbi', family: 'Sino-Tibetan', color: '#db636e', iso3: 'ajz' },
+  mjw: { name: 'Karbi', family: 'Sino-Tibetan', color: '#d45a6a', iso3: 'mjw' },
+  pck: { name: 'Paite', family: 'Sino-Tibetan', color: '#e36b64', iso3: 'pck' },
+  tgj: { name: 'Tagin', family: 'Sino-Tibetan', color: '#c95058', iso3: 'tgj' },
+  tcz: { name: 'Thadou Kuki', family: 'Sino-Tibetan', color: '#db5860', iso3: 'tcz' },
+  nzm: { name: 'Zeme Naga', family: 'Sino-Tibetan', color: '#c74c5e', iso3: 'nzm' },
+  nst: { name: 'Tangsa', family: 'Sino-Tibetan', color: '#d96352', iso3: 'nst' },
+  nnp: { name: 'Wancho', family: 'Sino-Tibetan', color: '#cf584c', iso3: 'nnp' },
+  xac: { name: 'Kachari', family: 'Sino-Tibetan', color: '#cc647a', iso3: 'xac' },
+  aio: { name: 'Aiton', family: 'Tai-Kadai', color: '#b478d6', iso3: 'aio' },
+  mgp: { name: 'Eastern Magar', family: 'Sino-Tibetan', color: '#c96272', iso3: 'mgp' },
 };
 
 function main() {
@@ -591,10 +730,15 @@ function main() {
     const iso3 = (g[3] || '').toLowerCase();
     const famIdx = g[2];
     const famName = famIdx >= 0 && imbFamilies[famIdx] ? imbFamilies[famIdx].name : 'Unclassified';
+    const extraDirect = iso3 ? EXTRA_LANG_META[iso3] : null;
     const cldrCode = iso3 ? (iso3ToLang[iso3] || '') : '';
     let lIdx = 0;
-    if (cldrCode && cldrLangs[cldrCode]) {
+    if (extraDirect?.preferDirect) {
+      lIdx = registerLangByCode(iso3);
+    } else if (cldrCode && cldrLangs[cldrCode]) {
       lIdx = registerLangByCode(cldrCode);
+    } else if (extraDirect) {
+      lIdx = registerLangByCode(iso3);
     } else if (iso3) {
       const key = `iso:${iso3}`;
       lIdx = keyToIdx.get(key) || 0;
@@ -664,19 +808,47 @@ function main() {
   const totalPx = W3 * H3;
   const primGrid = new Uint16Array(totalPx);
   const secGrid = new Uint16Array(totalPx);
+  const sigGrid = new Uint32Array(totalPx);
   const wCh = world3.channels;
   const iCh = imb3.channels;
   const wData = world3.data;
   const iData = imb3.data;
 
+  // Also precompute deduplicated [lIdx, bestRank] list per IMB signature and global pixel footprint
+  // so Admin-1 states with `regionalCodes` (like India) can surface authentic regional/indigenous
+  // languages buried beneath stacked pan-state caste polygons.
+  const sigLangEntries = new Array(totalSigs + 1);
+  for (let gid = 1; gid <= imbGroups.length; gid++) {
+    const lIdx = imbGroupToLangIdx[gid];
+    if (lIdx) sigLangEntries[gid] = [[lIdx, 0]];
+  }
+  for (let c = 0; c < imbCombos.length; c++) {
+    const members = imbCombos[c];
+    const sigId = imbGroups.length + 1 + c;
+    const firstRank = new Map();
+    for (let m = 0; m < members.length; m++) {
+      const lIdx = imbGroupToLangIdx[members[m]];
+      if (lIdx && !firstRank.has(lIdx)) firstRank.set(lIdx, m);
+    }
+    if (firstRank.size > 0) sigLangEntries[sigId] = [...firstRank.entries()];
+  }
+
+  const langGlobalPresence = new Uint32Array(langEntries.length + 1);
   for (let p = 0; p < totalPx; p++) {
     const cid = wData[p * wCh + 2];
     if (cid === 0) continue; // water
     const io = p * iCh;
     const sig = ((iData[io + 2] & 0x0f) << 16) | (iData[io] << 8) | iData[io + 1];
     if (sig > 0 && sig <= totalSigs) {
+      sigGrid[p] = sig;
       primGrid[p] = sigPrimary[sig];
       secGrid[p] = sigSecondary[sig];
+      const entries = sigLangEntries[sig];
+      if (entries) {
+        for (let k = 0; k < entries.length; k++) {
+          langGlobalPresence[entries[k][0]]++;
+        }
+      }
     }
   }
 
@@ -686,6 +858,17 @@ function main() {
   let filledPixels = 0;
   const adminOverrideMask = new Uint8Array(totalPx);
 
+  function resolveCodeSet(codeSet) {
+    if (!codeSet || codeSet.size === 0) return null;
+    const out = new Set();
+    for (const code of codeSet) {
+      const cldrMapped = EXTRA_LANG_META[code]?.preferDirect ? code : (iso3ToLang[code] || code);
+      const idx = keyToIdx.get(code) || keyToIdx.get(cldrMapped) || keyToIdx.get(`iso:${code}`);
+      if (idx) out.add(idx);
+    }
+    return out.size > 0 ? out : null;
+  }
+
   for (const feat of admin1Geo.features || []) {
     const rule = resolveAdmin1Rule(feat.properties || {});
     if (!rule) continue;
@@ -693,14 +876,9 @@ function main() {
     const sIdx = rule.secondary ? registerLangByCode(rule.secondary) : 0;
     if (!pIdx) continue;
 
-    let preserveSet = null;
-    if (rule.preserveCodes && rule.preserveCodes.size > 0) {
-      preserveSet = new Set();
-      for (const code of rule.preserveCodes) {
-        const idx = keyToIdx.get(code) || keyToIdx.get(`iso:${code}`);
-        if (idx) preserveSet.add(idx);
-      }
-    }
+    const preserveSet = resolveCodeSet(rule.preserveCodes);
+    const regionalSet = resolveCodeSet(rule.regionalCodes);
+    const top2OnlySet = resolveCodeSet(rule.top2OnlyCodes);
 
     appliedAdminFeatures++;
     rasterizeGeoJsonFeature(feat.geometry, W3, H3, (y, x0, x1) => {
@@ -714,6 +892,43 @@ function main() {
 
         if (rule.mode === 'override') {
           adminOverrideMask[p] = 1;
+
+          // Rich sub-state regional & indigenous language surfacing (e.g. India):
+          // inspect the full IMB combo at this voxel so stacked pan-state caste polygons don't bury local languages.
+          if (regionalSet) {
+            const sig = sigGrid[p];
+            const entries = sig ? sigLangEntries[sig] : null;
+            if (entries) {
+              let bestReg = 0;
+              let bestScore = -1e9;
+              let secondReg = 0;
+              let secondScore = -1e9;
+              for (let k = 0; k < entries.length; k++) {
+                const [lIdx, rank] = entries[k];
+                if (!regionalSet.has(lIdx)) continue;
+                if (top2OnlySet && top2OnlySet.has(lIdx) && rank > 1) continue;
+                // Prefer localized homelands (smaller global footprint) and higher combo prominence
+                const footprint = Math.max(1, langGlobalPresence[lIdx]);
+                const score = -Math.log10(footprint) * 1.45 - rank * 0.42 + (lIdx === curP ? 0.55 : 0);
+                if (score > bestScore) {
+                  secondReg = bestReg;
+                  secondScore = bestScore;
+                  bestReg = lIdx;
+                  bestScore = score;
+                } else if (score > secondScore) {
+                  secondReg = lIdx;
+                  secondScore = score;
+                }
+              }
+              if (bestReg > 0) {
+                primGrid[p] = bestReg;
+                secGrid[p] = bestReg !== pIdx ? pIdx : (secondReg || (sIdx !== bestReg ? sIdx : 0));
+                overriddenPixels++;
+                continue;
+              }
+            }
+          }
+
           if (preserveSet && curP > 0 && preserveSet.has(curP)) {
             // Keep preserved authentic regional/indigenous language as primary, attach state language as secondary
             if (!curS && pIdx !== curP) secGrid[p] = pIdx;

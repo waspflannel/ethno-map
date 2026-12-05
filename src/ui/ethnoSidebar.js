@@ -6,6 +6,7 @@ import {
   ETHNO_LAYER_SPECS,
   formatPopulation,
 } from '../ethno/ethnoLogic.js';
+import { resolveUmbrellaGuideForGroup } from '../ethno/ethnoKnowledgeService.js';
 
 const fmtElev = e => (e >= 255 ? '8,000+ m' : `${(e * 32).toLocaleString()} m`);
 
@@ -37,13 +38,17 @@ export function createEthnoSidebar({
   onLayerChange,
   onFilterChange,
   onSelectSearchGroup,
+  onOpenEthnoGuide,
+  onTerrainDrawerToggle,
   onGenomeDrawerToggle,
   onLanguagesDrawerToggle,
+  onKnowledgeToggle,
 }) {
   const ethnoBtn = document.querySelector('#mode-ethnicity');
   const terrainBtn = document.querySelector('#mode-terrain');
   const genomeBtn = document.querySelector('#mode-genome');
   const languagesBtn = document.querySelector('#mode-languages');
+  const knowledgeBtn = document.querySelector('#mode-knowledge');
   const railIndicator = document.querySelector('#rail-indicator');
   const railDrawerSlot = document.querySelector('#rail-drawer-slot');
   const drawerToggleBtn = document.querySelector('#toggle-ethno-drawer');
@@ -57,7 +62,9 @@ export function createEthnoSidebar({
   const inspectorListEl = document.querySelector('#ethno-inspector-list');
 
   let currentMode = 'ethnicity';
+  let knowledgeActive = false;
   let drawerOpen = true;
+  let terrainDrawerOpen = true;
   let genomeDrawerOpen = true;
   let languagesDrawerOpen = true;
   let activeLayerId = 'imb2026';
@@ -138,6 +145,11 @@ export function createEthnoSidebar({
   });
 
   ethnoBtn.addEventListener('click', () => {
+    if (knowledgeActive && onKnowledgeToggle) {
+      onKnowledgeToggle(false);
+      if (currentMode !== 'ethnicity') onMapModeChange('ethnicity');
+      return;
+    }
     if (currentMode === 'ethnicity') {
       setDrawerOpen(!drawerOpen);
     } else {
@@ -146,13 +158,25 @@ export function createEthnoSidebar({
   });
 
   terrainBtn.addEventListener('click', () => {
-    if (currentMode !== 'terrain') {
+    if (knowledgeActive && onKnowledgeToggle) {
+      onKnowledgeToggle(false);
+      if (currentMode !== 'terrain') onMapModeChange('terrain');
+      return;
+    }
+    if (currentMode === 'terrain') {
+      setTerrainDrawerOpen(!terrainDrawerOpen);
+    } else {
       onMapModeChange('terrain');
     }
   });
 
   if (genomeBtn) {
     genomeBtn.addEventListener('click', () => {
+      if (knowledgeActive && onKnowledgeToggle) {
+        onKnowledgeToggle(false);
+        if (currentMode !== 'genome') onMapModeChange('genome');
+        return;
+      }
       if (currentMode === 'genome') {
         setGenomeDrawerOpen(!genomeDrawerOpen);
       } else {
@@ -163,6 +187,11 @@ export function createEthnoSidebar({
 
   if (languagesBtn) {
     languagesBtn.addEventListener('click', () => {
+      if (knowledgeActive && onKnowledgeToggle) {
+        onKnowledgeToggle(false);
+        if (currentMode !== 'languages') onMapModeChange('languages');
+        return;
+      }
       if (currentMode === 'languages') {
         setLanguagesDrawerOpen(!languagesDrawerOpen);
       } else {
@@ -171,20 +200,33 @@ export function createEthnoSidebar({
     });
   }
 
+  if (knowledgeBtn) {
+    knowledgeBtn.addEventListener('click', () => {
+      if (onKnowledgeToggle) onKnowledgeToggle(!knowledgeActive);
+    });
+  }
+
   drawerToggleBtn.addEventListener('click', () => {
-    if (currentMode === 'genome') setGenomeDrawerOpen(!genomeDrawerOpen);
+    if (currentMode === 'terrain') setTerrainDrawerOpen(!terrainDrawerOpen);
+    else if (currentMode === 'genome') setGenomeDrawerOpen(!genomeDrawerOpen);
     else if (currentMode === 'languages') setLanguagesDrawerOpen(!languagesDrawerOpen);
     else setDrawerOpen(!drawerOpen);
   });
   drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false));
 
   inspectorListEl.addEventListener('click', e => {
+    const guideBtn = e.target.closest('button[data-open-ethno-gid]');
+    if (guideBtn) {
+      const gid = Number(guideBtn.dataset.openEthnoGid);
+      if (gid > 0 && onOpenEthnoGuide) onOpenEthnoGuide(gid);
+      return;
+    }
     const btn = e.target.closest('button[data-focus-gid]');
     if (!btn) return;
     const gid = Number(btn.dataset.focusGid);
     if (!gid) return;
     if (currentFilter.groupId === gid) {
-      onFilterChange({ familyIdx: -1, groupId: 0 });
+      onFilterChange({ familyIdx: -1, groupId: 0, groupIds: null });
     } else {
       onSelectSearchGroup(gid);
     }
@@ -193,6 +235,7 @@ export function createEthnoSidebar({
   function syncBodyDrawerClass() {
     const anyOpen =
       (currentMode === 'ethnicity' && drawerOpen) ||
+      (currentMode === 'terrain' && terrainDrawerOpen) ||
       (currentMode === 'genome' && genomeDrawerOpen) ||
       (currentMode === 'languages' && languagesDrawerOpen);
     document.body.classList.toggle('drawer-open', anyOpen);
@@ -215,6 +258,16 @@ export function createEthnoSidebar({
     if (shouldShow) {
       requestAnimationFrame(() => updateLayerIndicator());
     }
+  }
+
+  function setTerrainDrawerOpen(open) {
+    terrainDrawerOpen = !!open;
+    const shouldShow = currentMode === 'terrain' && terrainDrawerOpen;
+    if (currentMode === 'terrain') {
+      syncDrawerToggleBtn(shouldShow, 'terrain');
+    }
+    if (onTerrainDrawerToggle) onTerrainDrawerToggle(shouldShow);
+    syncBodyDrawerClass();
   }
 
   function setGenomeDrawerOpen(open) {
@@ -255,23 +308,32 @@ export function createEthnoSidebar({
       languagesBtn.classList.toggle('active', isLanguages);
       languagesBtn.setAttribute('aria-pressed', String(isLanguages));
     }
-    setOpenState(railDrawerSlot, isEthno || isGenome || isLanguages);
+    setOpenState(railDrawerSlot, isEthno || isTerrain || isGenome || isLanguages);
     document.body.dataset.mapMode = mode;
     updateRailIndicator();
     if (isEthno) {
       setDrawerOpen(drawerOpen);
+      if (onTerrainDrawerToggle) onTerrainDrawerToggle(false);
+      if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
+      if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
+    } else if (isTerrain) {
+      setOpenState(drawerEl, false);
+      setTerrainDrawerOpen(terrainDrawerOpen);
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
       if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     } else if (isGenome) {
       setOpenState(drawerEl, false);
+      if (onTerrainDrawerToggle) onTerrainDrawerToggle(false);
       setGenomeDrawerOpen(genomeDrawerOpen);
       if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     } else if (isLanguages) {
       setOpenState(drawerEl, false);
+      if (onTerrainDrawerToggle) onTerrainDrawerToggle(false);
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
       setLanguagesDrawerOpen(languagesDrawerOpen);
     } else {
       setOpenState(drawerEl, false);
+      if (onTerrainDrawerToggle) onTerrainDrawerToggle(false);
       if (onGenomeDrawerToggle) onGenomeDrawerToggle(false);
       if (onLanguagesDrawerToggle) onLanguagesDrawerToggle(false);
     }
@@ -301,9 +363,11 @@ export function createEthnoSidebar({
   }
 
   function setFilter(filter) {
-    currentFilter = filter || { familyIdx: -1, groupId: 0 };
-    for (const card of inspectorListEl.querySelectorAll('button[data-focus-gid]')) {
-      card.classList.toggle('active', Number(card.dataset.focusGid) === currentFilter.groupId);
+    currentFilter = filter || { familyIdx: -1, groupId: 0, groupIds: null };
+    for (const card of inspectorListEl.querySelectorAll('[data-card-gid]')) {
+      const gid = Number(card.dataset.cardGid);
+      const active = currentFilter.groupId === gid || Boolean(currentFilter.groupIds?.has(gid));
+      card.classList.toggle('active', active);
     }
   }
 
@@ -327,23 +391,42 @@ export function createEthnoSidebar({
       if (g.code && !currentDataset?.meta?.isPolitical && !isIndigenous) meta.push(g.code);
       if (g.aesLabel) meta.push(g.aesLabel);
       const branchLine = g.detail && g.detail !== g.name ? g.detail : g.familyName;
-      const isFocused = currentFilter.groupId === g.id;
+      const isFocused = currentFilter.groupId === g.id || Boolean(currentFilter.groupIds?.has(g.id));
+      const umbrella = resolveUmbrellaGuideForGroup(g);
+      const guideTitle = umbrella ? `Open ${umbrella.name} guide` : `Open ${g.name} guide`;
       return `
-        <button
-          type="button"
-          class="ethno-inspect-card${isFocused ? ' active' : ''}"
+        <div
+          class="ethno-inspect-card lang-inspect-card${isFocused ? ' active' : ''}"
           style="--i:${Math.min(idx, 6)}"
-          data-focus-gid="${g.id}"
-          title="Focus map on ${escapeHtml(g.name)}"
+          data-card-gid="${g.id}"
         >
-          <div class="ethno-inspect-top">
-            <span class="ethno-swatch" style="--sw:${g.color}"></span>
-            <span class="ethno-inspect-name">${escapeHtml(g.name)}</span>
-            ${idx === 0 && groups.length > 1 ? '<span class="ethno-inspect-rank">Primary</span>' : ''}
-          </div>
-          <div class="ethno-inspect-branch">${escapeHtml(branchLine)}</div>
-          ${meta.length > 0 ? `<div class="ethno-inspect-meta">${escapeHtml(meta.join(' · '))}</div>` : ''}
-        </button>
+          <button
+            type="button"
+            class="lang-inspect-main"
+            data-focus-gid="${g.id}"
+            title="Focus map on ${escapeHtml(g.name)}"
+          >
+            <div class="ethno-inspect-top">
+              <span class="ethno-swatch" style="--sw:${g.color}"></span>
+              <span class="ethno-inspect-name">${escapeHtml(g.name)}</span>
+              ${idx === 0 && groups.length > 1 ? '<span class="ethno-inspect-rank">Primary</span>' : ''}
+            </div>
+            <div class="ethno-inspect-branch">${escapeHtml(branchLine)}</div>
+            ${meta.length > 0 ? `<div class="ethno-inspect-meta">${escapeHtml(meta.join(' · '))}</div>` : ''}
+            ${umbrella && umbrella.name !== g.name ? `<div class="ethno-umbrella-hint">Guide · ${escapeHtml(umbrella.name)}</div>` : ''}
+          </button>
+          <button
+            type="button"
+            class="lang-learn-btn"
+            data-open-ethno-gid="${g.id}"
+            aria-label="${escapeHtml(guideTitle)}"
+            title="${escapeHtml(guideTitle)}"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 6l6 6-6 6"/>
+            </svg>
+          </button>
+        </div>
       `;
     }).join('');
 
@@ -357,9 +440,22 @@ export function createEthnoSidebar({
     }
   }
 
+  function setKnowledgeActive(open) {
+    knowledgeActive = !!open;
+    if (knowledgeBtn) {
+      knowledgeBtn.classList.toggle('active', knowledgeActive);
+      knowledgeBtn.setAttribute('aria-pressed', String(knowledgeActive));
+    }
+    if (!knowledgeActive) {
+      requestAnimationFrame(() => updateRailIndicator());
+    }
+  }
+
   return {
     setMapMode,
+    setKnowledgeActive,
     setDrawerOpen,
+    setTerrainDrawerOpen,
     setGenomeDrawerOpen,
     setLanguagesDrawerOpen,
     setActiveLayer,

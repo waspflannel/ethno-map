@@ -103,6 +103,21 @@
         </button>
       </div>
     </div>
+    <span class="rail-sep" aria-hidden="true"></span>
+    <button
+      id="mode-knowledge"
+      class="rail-btn"
+      type="button"
+      aria-label="Knowledge library"
+      aria-pressed="false"
+      title="Knowledge library (K)"
+    >
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v16.5H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/>
+        <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v16.5h5.5A2.5 2.5 0 0 1 20 22V5.5Z"/>
+      </svg>
+      <span class="rail-label">Learn</span>
+    </button>
   </aside>
 
   <!-- Collapsible Ethno-Map Explorer Drawer -->
@@ -124,6 +139,40 @@
     <section class="ethno-section" aria-label="Dataset layer">
       <h2 class="ethno-section-heading">Dataset Layer</h2>
       <div id="ethno-layer-list" class="ethno-layer-list"></div>
+    </section>
+  </aside>
+
+  <!-- Collapsible Terrain Legend & Dataset Drawer -->
+  <aside id="terrain-drawer" class="panel ui-chrome" aria-label="Terrain color legend and dataset" aria-hidden="true" inert>
+    <div class="ethno-header">
+      <div class="ethno-title-group">
+        <h1 class="ethno-title">Terrain</h1>
+        <p class="ethno-summary">MODIS IGBP 2024 · Terrarium DEM</p>
+      </div>
+      <button id="terrain-drawer-close" class="icon-btn" type="button" aria-label="Collapse terrain panel" title="Collapse panel">×</button>
+    </div>
+
+    <section class="ethno-section" aria-label="Land cover color legend">
+      <div class="ethno-row-head">
+        <h2 class="ethno-section-heading">Land Cover</h2>
+        <span class="terrain-section-sub">16 IGBP classes</span>
+      </div>
+      <div id="terrain-legend-grid" class="terrain-legend-grid"></div>
+    </section>
+
+    <section class="ethno-section terrain-elev-section" aria-label="Elevation relief tint">
+      <div class="ethno-row-head">
+        <h2 class="ethno-section-heading">Elevation Relief</h2>
+        <span class="ethno-mono-val">0 – 8,000+ m</span>
+      </div>
+      <div class="terrain-elev-wrap">
+        <div id="terrain-elev-bar" class="terrain-elev-bar" aria-hidden="true"></div>
+        <div class="terrain-elev-ticks">
+          <span>Lowlands</span>
+          <span>Alpine 2.6 km</span>
+          <span>Peaks 4.8 km+</span>
+        </div>
+      </div>
     </section>
   </aside>
 
@@ -187,7 +236,10 @@
         <div class="collapsible-inner">
           <div id="languages-active-filter" class="ethno-active-filter">
             <span id="languages-active-filter-label"></span>
-            <button id="languages-active-filter-clear" type="button">Clear</button>
+            <div class="lang-filter-actions">
+              <button id="languages-active-filter-guide" type="button" hidden>Guide</button>
+              <button id="languages-active-filter-clear" type="button">Clear</button>
+            </div>
           </div>
         </div>
       </div>
@@ -196,15 +248,13 @@
     <section class="ethno-section" aria-label="Languages map view mode">
       <h2 class="ethno-section-heading">View Mode</h2>
       <div class="lang-mode-seg" role="group" aria-label="Languages view mode">
-        <button type="button" class="lang-mode-btn active" data-lang-color-mode="primary" aria-pressed="true" title="Primary spoken language per country (CLDR v49)">Primary</button>
-        <button type="button" class="lang-mode-btn" data-lang-color-mode="areas" aria-pressed="false" title="Sub-national spoken language areas (Census Admin-1 + IMB 2026)">Areas</button>
+        <button type="button" class="lang-mode-btn active" data-lang-color-mode="areas" aria-pressed="true" title="Sub-national spoken language areas (Census Admin-1 + IMB 2026)">Areas</button>
         <button type="button" class="lang-mode-btn" data-lang-color-mode="family" aria-pressed="false" title="Top-level language family (Glottolog v5.4)">Family</button>
-        <button type="button" class="lang-mode-btn" data-lang-color-mode="diversity" aria-pressed="false" title="Total living languages per country (Glottolog v5.4)">Diversity</button>
       </div>
     </section>
 
-    <section class="ethno-section ethno-legend-section" aria-label="Spoken languages legend">
-      <h2 id="languages-legend-heading" class="ethno-section-heading">Primary Languages · CLDR v49</h2>
+    <section id="languages-legend-section" class="ethno-section ethno-legend-section" aria-label="Spoken languages legend" hidden>
+      <h2 id="languages-legend-heading" class="ethno-section-heading">Language Families · Glottolog v5.4</h2>
       <div id="languages-legend-list" class="ethno-legend-list"></div>
     </section>
   </aside>
@@ -303,6 +353,10 @@
         <p class="sources-copy">Unicode CLDR v49 (territoryInfo &amp; English names), Glottolog v5.4 taxonomy and living language counts, and SIL ISO 639-3 macrolanguages combined with Natural Earth 10m Admin-1 census language boundaries and language-aggregated IMB Open Data (2026) regions.</p>
       </div>
       <div class="sources-group">
+        <div class="sources-label">Terrain · MODIS IGBP 2024 + Terrarium DEM</div>
+        <p class="sources-copy">NASA MODIS Combined L3 IGBP Annual Land Cover (2024), Mapzen Terrarium elevation tiles (AWS Open Data), and Natural Earth 10m Admin-0 boundaries.</p>
+      </div>
+      <div class="sources-group">
         <div class="sources-label">Genome Atlas · AADR v66.p1</div>
         <p class="sources-copy">Allen Ancient DNA Resource v66.p1 (Harvard Dataverse V14, June 2026: SGDP + HGDP + 1000G + Human Origins + ancient DNA) joined with Global25 25-D PCA — 460 modern populations and 1,159 dated ancient cohorts.</p>
       </div>
@@ -324,6 +378,178 @@
     <div class="row" data-genome-row hidden><span data-genome-label>gnomAD Ref</span><b data-genome-val></b></div>
     <div class="row" data-elev-row><span data-elev-label>Elevation</span><b data-elev></b></div>
   </div>
+
+  <!-- Full-Screen Knowledge Library Workspace -->
+  <section id="knowledge-overlay" class="knowledge-overlay" aria-label="Atlas Knowledge Library" aria-hidden="true" inert>
+    <div id="knowledge-scroll" class="knowledge-scroll">
+      <div class="knowledge-container">
+        <header class="knowledge-topbar">
+          <div class="knowledge-brand">Knowledge Atlas</div>
+          <div class="knowledge-tab-group" role="tablist" aria-label="Knowledge section">
+            <button type="button" class="knowledge-tab-btn active" data-knowledge-tab="languages" role="tab" aria-pressed="true">Languages</button>
+            <button type="button" class="knowledge-tab-btn" data-knowledge-tab="ethnicities" role="tab" aria-pressed="false">Ethnicities</button>
+          </div>
+          <button id="knowledge-close" class="k-btn-secondary knowledge-back-btn" type="button">Back to 3D Map</button>
+        </header>
+
+        <!-- Languages Knowledge View -->
+        <div id="knowledge-view-languages" class="knowledge-view">
+          <div class="knowledge-hero">
+            <h1 class="knowledge-title">World Languages Guide</h1>
+            <p id="knowledge-corpus-meta" class="knowledge-subtitle">Loading Unicode CLDR v49 &amp; Glottolog v5.4 atlas…</p>
+          </div>
+
+          <div class="knowledge-toolbar">
+            <div class="k-search-wrap">
+              <svg class="ethno-search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="9" cy="9" r="6"/>
+                <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
+              </svg>
+              <input id="knowledge-search" class="atlas-search-input k-search-input" type="search" placeholder="Search language, native script, ISO code, or family…" autocomplete="off" aria-label="Search languages knowledge library">
+              <button id="knowledge-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
+            </div>
+
+            <div class="k-scope-group" role="group" aria-label="Language collection scope">
+              <button type="button" class="k-scope-btn active" data-knowledge-scope="featured" aria-pressed="true">
+                <span>Featured Guides</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+              <button type="button" class="k-scope-btn" data-knowledge-scope="primary" aria-pressed="false">
+                <span>Primary National</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+              <button type="button" class="k-scope-btn" data-knowledge-scope="all" aria-pressed="false">
+                <span>All Languages</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+            </div>
+
+            <div class="k-filter-selects">
+              <label class="k-select-wrap">
+                <span class="k-select-label">Family</span>
+                <select id="knowledge-family-select" class="k-select" aria-label="Filter by language family"></select>
+              </label>
+              <label class="k-select-wrap">
+                <span class="k-select-label">Writing System</span>
+                <select id="knowledge-script-select" class="k-select" aria-label="Filter by writing system"></select>
+              </label>
+              <label class="k-select-wrap">
+                <span class="k-select-label">Sort</span>
+                <select id="knowledge-sort-select" class="k-select" aria-label="Sort languages">
+                  <option value="countries">Most countries</option>
+                  <option value="alpha">Alphabetical A–Z</option>
+                  <option value="family">Language family</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="k-results-bar">
+            <span id="knowledge-result-count" class="k-result-count k-mono"></span>
+            <span class="k-results-hint">Select any language to inspect its script, linguistic profile, phrases, and map footprint</span>
+          </div>
+
+          <div id="knowledge-lang-grid" class="k-lang-grid"></div>
+
+          <div id="knowledge-load-more-wrap" class="k-load-more-wrap" hidden>
+            <button id="knowledge-load-more" class="k-btn-secondary" type="button">Show more languages</button>
+          </div>
+        </div>
+
+        <!-- Ethnicities Knowledge View -->
+        <div id="knowledge-view-ethnicities" class="knowledge-view" hidden>
+          <div class="knowledge-hero">
+            <h1 class="knowledge-title">World Ethnicities</h1>
+            <p id="knowledge-ethno-meta" class="knowledge-subtitle">Loading ethno_guides.json &amp; ethno-atlas…</p>
+          </div>
+
+          <div class="knowledge-toolbar">
+            <div class="k-search-wrap">
+              <svg class="ethno-search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="9" cy="9" r="6"/>
+                <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
+              </svg>
+              <input id="knowledge-ethno-search" class="atlas-search-input k-search-input" type="search" placeholder="Search people, subgroup (e.g. Hijazi, Saudi, Wu), or region…" autocomplete="off" aria-label="Search ethnicities">
+              <button id="knowledge-ethno-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
+            </div>
+
+            <div class="k-scope-group" role="group" aria-label="Ethnicities collection scope">
+              <button type="button" class="k-scope-btn active" data-ethno-scope="umbrella" aria-pressed="true">
+                <span>Umbrella Peoples</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+              <button type="button" class="k-scope-btn" data-ethno-scope="filled" aria-pressed="false">
+                <span>Filled In</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+              <button type="button" class="k-scope-btn" data-ethno-scope="mapped" aria-pressed="false">
+                <span>All Mapped</span>
+                <span class="k-tab-count k-mono"></span>
+              </button>
+            </div>
+
+            <div class="k-filter-selects">
+              <label class="k-select-wrap">
+                <span class="k-select-label">Region</span>
+                <select id="knowledge-ethno-region-select" class="k-select" aria-label="Filter by region"></select>
+              </label>
+              <label class="k-select-wrap">
+                <span class="k-select-label">Sort</span>
+                <select id="knowledge-ethno-sort-select" class="k-select" aria-label="Sort peoples">
+                  <option value="population">Largest population</option>
+                  <option value="subgroups">Most subgroups</option>
+                  <option value="alpha">Alphabetical A–Z</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="k-results-bar">
+            <span id="knowledge-ethno-result-count" class="k-result-count k-mono"></span>
+            <span class="k-results-hint">Powered by public/ethno/ethno_guides.json · Select any people to open its side guide</span>
+          </div>
+
+          <div id="knowledge-ethno-grid" class="k-lang-grid"></div>
+
+          <div id="knowledge-ethno-load-more-wrap" class="k-load-more-wrap" hidden>
+            <button id="knowledge-ethno-load-more" class="k-btn-secondary" type="button">Show more peoples</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Reusable Slide-Over Language Info Panel -->
+  <div id="lang-info-backdrop" class="lang-info-backdrop" aria-hidden="true" inert></div>
+  <aside id="lang-info-sheet" class="lang-info-sheet" role="dialog" aria-modal="true" aria-labelledby="lang-info-top-title" aria-hidden="true" inert>
+    <header class="k-sheet-topbar">
+      <div class="k-sheet-topbar-left">
+        <span id="lang-info-top-swatch" class="ethno-swatch" hidden></span>
+        <h2 id="lang-info-top-title" class="k-sheet-top-title">Language</h2>
+      </div>
+      <div class="k-sheet-topbar-actions">
+        <button id="lang-info-show-map" class="k-btn-primary" type="button">Show on 3D Map</button>
+        <button id="lang-info-close" class="icon-btn" type="button" aria-label="Close language guide" title="Close (Esc)">×</button>
+      </div>
+    </header>
+    <div id="lang-info-body" class="k-sheet-body"></div>
+  </aside>
+
+  <!-- Reusable Slide-Over Ethno Info Panel -->
+  <div id="ethno-info-backdrop" class="lang-info-backdrop" aria-hidden="true" inert></div>
+  <aside id="ethno-info-sheet" class="lang-info-sheet" role="dialog" aria-modal="true" aria-labelledby="ethno-info-top-title" aria-hidden="true" inert>
+    <header class="k-sheet-topbar">
+      <div class="k-sheet-topbar-left">
+        <span id="ethno-info-top-swatch" class="ethno-swatch" hidden></span>
+        <h2 id="ethno-info-top-title" class="k-sheet-top-title">People</h2>
+      </div>
+      <div class="k-sheet-topbar-actions">
+        <button id="ethno-info-show-map" class="k-btn-primary" type="button">Show on 3D Map</button>
+        <button id="ethno-info-close" class="icon-btn" type="button" aria-label="Close ethnic guide" title="Close (Esc)">×</button>
+      </div>
+    </header>
+    <div id="ethno-info-body" class="k-sheet-body"></div>
+  </aside>
 
   <div id="status" role="status"><div class="spinner"></div><span>Loading atlas…</span></div>
   <script type="module" src="/src/main.js"></script>

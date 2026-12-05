@@ -5,9 +5,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

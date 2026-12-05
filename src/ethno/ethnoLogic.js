@@ -114,9 +114,16 @@ export function resolveGroupsAtSignature(sigId, dataset) {
 }
 
 export function doesSignatureMatchFilter(sigId, dataset, filter) {
-  if (!filter || (filter.familyIdx < 0 && !filter.groupId)) return true;
+  const hasGroupIds = Boolean(filter?.groupIds && filter.groupIds.size > 0);
+  if (!filter || (filter.familyIdx < 0 && !filter.groupId && !hasGroupIds)) return true;
   if (!sigId || !dataset) return false;
   const ids = getGroupIdsAtSignature(sigId, dataset);
+  if (hasGroupIds) {
+    for (let i = 0; i < ids.length; i++) {
+      if (filter.groupIds.has(ids[i])) return true;
+    }
+    return false;
+  }
   if (filter.groupId > 0) {
     return ids.includes(filter.groupId);
   }

@@ -452,7 +452,7 @@ export async function createTerrain(scene) {
       if (ethnoActive) {
         const layer = ethnoState.layer;
         const filter = ethnoState.filter;
-        const hasFilter = filter && (filter.familyIdx >= 0 || filter.groupId > 0);
+        const hasFilter = filter && (filter.familyIdx >= 0 || filter.groupId > 0 || (filter.groupIds && filter.groupIds.size > 0));
         if (ethnoPrimaryGid > 0) {
           const eOff = ethnoPrimaryGid * 3;
           const er = layer.colorLutLin[eOff] * shade;

@@ -1,0 +1,8 @@
+{
+  "name": "World · Voxel Ethno-Atlas",
+  "description": "Interactive 3D voxel ethno-map, spoken languages atlas, and terrain relief powered by Unicode CLDR v49, Glottolog v5.4, IMB Open Data (2026), ETH Zurich GeoEPR 2023, and AADR v66.p1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

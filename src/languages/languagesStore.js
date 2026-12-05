@@ -9,6 +9,7 @@
  */
 import { MAX_COUNTRIES } from '../config/worldConfig.js';
 import { DIVERSITY_LEGEND_BANDS } from './languagesLogic.js';
+import { loadLanguageGuides } from './languageKnowledgeService.js';
 
 const REGIONS_MAX_LEVEL = 3;
 
@@ -96,7 +97,10 @@ export async function loadLanguagesAtlas() {
   if (inflightPromise) return inflightPromise;
 
   inflightPromise = (async () => {
-    const res = await fetch(`${import.meta.env.BASE_URL}languages/countries_languages.json`);
+    const [res] = await Promise.all([
+      fetch(`${import.meta.env.BASE_URL}languages/countries_languages.json`),
+      loadLanguageGuides(),
+    ]);
     if (!res.ok) throw new Error('Missing languages dataset (countries_languages.json)');
     const raw = await res.json();
 
