@@ -136,9 +136,34 @@
       </div>
     </div>
 
+    <section class="ethno-section ethno-search-section" aria-label="Search ethnic groups and families">
+      <div class="ethno-search-wrap">
+        <svg class="ethno-search-icon" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="9" cy="9" r="6"/>
+          <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
+        </svg>
+        <input id="ethno-search" class="atlas-search-input" type="search" placeholder="Search ethnic group, family, region…" autocomplete="off" aria-label="Search ethnic groups, families, and regions">
+        <button id="ethno-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
+      </div>
+      <div id="ethno-search-results" class="ethno-search-results" aria-hidden="true" inert></div>
+      <div id="ethno-active-filter-wrap" class="collapsible" aria-hidden="true" inert>
+        <div class="collapsible-inner">
+          <div id="ethno-active-filter" class="ethno-active-filter">
+            <span id="ethno-active-filter-label"></span>
+            <button id="ethno-active-filter-clear" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="ethno-section" aria-label="Dataset layer">
       <h2 class="ethno-section-heading">Dataset Layer</h2>
       <div id="ethno-layer-list" class="ethno-layer-list"></div>
+    </section>
+
+    <section id="ethno-legend-section" class="ethno-section ethno-legend-section" aria-label="Ethnic families and regions legend">
+      <h2 id="ethno-legend-heading" class="ethno-section-heading">Families</h2>
+      <div id="ethno-legend-list" class="ethno-legend-list"></div>
     </section>
   </aside>
 
@@ -192,7 +217,7 @@
           <circle cx="9" cy="9" r="6"/>
           <path d="M13.5 13.5L17.5 17.5" stroke-linecap="round"/>
         </svg>
-        <input id="genome-search" class="atlas-search-input" type="search" placeholder="Search population, country, code…" autocomplete="off" aria-label="Search gnomAD populations and countries">
+        <input id="genome-search" class="atlas-search-input" type="search" placeholder="Search population, country, code…" autocomplete="off" aria-label="Search genome populations and countries">
         <button id="genome-search-clear" class="ethno-search-clear" type="button" aria-label="Clear search" aria-hidden="true" tabindex="-1">×</button>
       </div>
       <div id="genome-search-results" class="ethno-search-results" aria-hidden="true" inert></div>
@@ -375,7 +400,7 @@
     <div class="row head"><span class="sw"></span><span class="biome-label" data-name></span></div>
     <div class="row ethno-meta-row" data-ethno-meta-row hidden><span data-ethno-meta></span></div>
     <div class="row" data-pop-row hidden><span data-pop-label>Est. Pop. (2026)</span><b data-pop></b></div>
-    <div class="row" data-genome-row hidden><span data-genome-label>gnomAD Ref</span><b data-genome-val></b></div>
+    <div class="row" data-genome-row hidden><span data-genome-label>Genome Ref</span><b data-genome-val></b></div>
     <div class="row" data-elev-row><span data-elev-label>Elevation</span><b data-elev></b></div>
   </div>
 
@@ -460,7 +485,7 @@
         <div id="knowledge-view-ethnicities" class="knowledge-view" hidden>
           <div class="knowledge-hero">
             <h1 class="knowledge-title">World Ethnicities</h1>
-            <p id="knowledge-ethno-meta" class="knowledge-subtitle">Loading ethno_guides.json &amp; ethno-atlas…</p>
+            <p id="knowledge-ethno-meta" class="knowledge-subtitle">Loading world peoples &amp; ethno-atlas…</p>
           </div>
 
           <div class="knowledge-toolbar">
@@ -475,11 +500,7 @@
 
             <div class="k-scope-group" role="group" aria-label="Ethnicities collection scope">
               <button type="button" class="k-scope-btn active" data-ethno-scope="umbrella" aria-pressed="true">
-                <span>Umbrella Peoples</span>
-                <span class="k-tab-count k-mono"></span>
-              </button>
-              <button type="button" class="k-scope-btn" data-ethno-scope="filled" aria-pressed="false">
-                <span>Filled In</span>
+                <span>Peoples Guides</span>
                 <span class="k-tab-count k-mono"></span>
               </button>
               <button type="button" class="k-scope-btn" data-ethno-scope="mapped" aria-pressed="false">
@@ -506,7 +527,7 @@
 
           <div class="k-results-bar">
             <span id="knowledge-ethno-result-count" class="k-result-count k-mono"></span>
-            <span class="k-results-hint">Powered by public/ethno/ethno_guides.json · Select any people to open its side guide</span>
+            <span class="k-results-hint">Select any people to open its ethnographic guide, subgroups, and map footprint</span>
           </div>
 
           <div id="knowledge-ethno-grid" class="k-lang-grid"></div>

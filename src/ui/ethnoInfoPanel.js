@@ -26,6 +26,7 @@ export function createEthnoInfoPanel({
   onShowOnMap,
   onSelectSubgroup,
   onOpenGenomeCohort,
+  onOpenLanguageGuide,
   onOpenChange,
 }) {
   const backdropEl = document.querySelector('#ethno-info-backdrop');
@@ -38,6 +39,7 @@ export function createEthnoInfoPanel({
 
   let ethnoDataset = null;
   let genomeData = null;
+  let languagesData = null;
   let activeDossier = null;
   let isOpen = false;
   let showAllSubgroups = false;
@@ -133,9 +135,7 @@ export function createEthnoInfoPanel({
       `;
     }
 
-    const hint = d.isUmbrella
-      ? `No overview written yet. Fill in id "${d.id}" inside public/ethno/ethno_guides.json to populate this guide.`
-      : `${d.name} is mapped in ${d.layerTitle} under ${d.languageFamily}. Add an entry to public/ethno/ethno_guides.json to populate a full profile.`;
+    const hint = `${d.name} is mapped in ${d.layerTitle} under ${d.languageFamily}${d.region ? ` in ${d.region}` : ''}.`;
 
     return `
       <section class="k-section" aria-label="Overview and origins">
@@ -261,6 +261,32 @@ export function createEthnoInfoPanel({
     `;
   }
 
+  function renderLanguagesSection(d) {
+    if (!d.relatedLanguages || d.relatedLanguages.length === 0) return '';
+    return `
+      <section class="k-section" aria-label="Spoken language guides">
+        <div class="k-section-head-row">
+          <h3 class="k-section-title">Spoken Languages</h3>
+          <span class="k-section-note">CLDR v49 · Open language guide</span>
+        </div>
+        <div class="k-sister-grid">
+          ${d.relatedLanguages.map(lang => `
+            <button
+              type="button"
+              class="k-sister-btn"
+              data-open-lang-code="${escapeHtml(lang.code)}"
+              title="Open ${escapeHtml(lang.name)} language guide"
+            >
+              <span class="ethno-swatch" style="--sw:${lang.color}"></span>
+              <span class="k-sister-name">${escapeHtml(lang.name)}</span>
+              <span class="k-sister-count k-mono">${escapeHtml(lang.code)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+    `;
+  }
+
   function renderGenomeSection(d) {
     if (!d.nearbyGenome || d.nearbyGenome.length === 0) return '';
     return `
@@ -375,6 +401,7 @@ export function createEthnoInfoPanel({
       renderProfileSection(dossier),
       renderCulturalHeritageSection(dossier),
       renderSubgroupsSection(dossier),
+      renderLanguagesSection(dossier),
       renderGenomeSection(dossier),
       renderRelatedSection(dossier),
       renderReferencesSection(dossier),
@@ -388,6 +415,7 @@ export function createEthnoInfoPanel({
       group: clickedGroup,
       dataset: ethnoDataset,
       genome: genomeData,
+      languages: languagesData,
     });
     if (!dossier) return;
 
@@ -455,6 +483,16 @@ export function createEthnoInfoPanel({
         return;
       }
 
+      const langBtn = e.target.closest('button[data-open-lang-code]');
+      if (langBtn) {
+        const code = langBtn.dataset.openLangCode;
+        if (code && onOpenLanguageGuide) {
+          close();
+          onOpenLanguageGuide(code);
+        }
+        return;
+      }
+
       const genomeBtn = e.target.closest('button[data-open-genome-idx]');
       if (genomeBtn) {
         const idx = Number(genomeBtn.dataset.openGenomeIdx);
@@ -467,15 +505,17 @@ export function createEthnoInfoPanel({
   }
 
   return {
-    setContext({ dataset, genome }) {
+    setContext({ dataset, genome, languages }) {
       if (dataset !== undefined) ethnoDataset = dataset;
       if (genome !== undefined) genomeData = genome;
+      if (languages !== undefined) languagesData = languages;
       if (isOpen && activeDossier) {
         const refreshed = buildEthnoDossier({
           guideId: activeDossier.isUmbrella ? activeDossier.id : '',
           group: activeDossier.selectedSubgroup,
           dataset: ethnoDataset,
           genome: genomeData,
+          languages: languagesData,
         });
         if (refreshed) renderDossier(refreshed);
       }

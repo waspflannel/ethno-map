@@ -98,6 +98,9 @@ function normalizeGuide(raw) {
     originsAndHistory,
     geographyAndSubregions,
     culturalHeritage,
+    primaryLanguageCodes: Array.isArray(raw.primaryLanguageCodes)
+      ? raw.primaryLanguageCodes.map(s => String(s ?? '').trim()).filter(Boolean)
+      : [],
     relatedPeoples: Array.isArray(raw.relatedPeoples)
       ? raw.relatedPeoples.map(s => String(s ?? '').trim()).filter(Boolean)
       : [],
@@ -375,11 +378,80 @@ export function buildEthnoCatalogIndex(dataset) {
   return { curated, mapped, regions, filledCount };
 }
 
+function resolveRelatedLanguages({ guide = null, subgroups = [], group = null, languages = null }) {
+  if (!languages || !languages.languages) return [];
+  const scores = new Map();
+  const addCode = (code, weight) => {
+    if (!code || !languages.languages[code]) return;
+    scores.set(code, (scores.get(code) || 0) + weight);
+  };
+
+  if (guide?.primaryLanguageCodes?.length) {
+    for (const code of guide.primaryLanguageCodes) {
+      addCode(code, 1e12);
+    }
+  }
+
+  const allSubs = [];
+  if (group) allSubs.push(group);
+  for (const s of subgroups) {
+    if (!group || s.id !== group.id) allSubs.push(s);
+  }
+
+  const iso3Map = languages.iso3ToLang || {};
+  for (let i = 0; i < allSubs.length; i++) {
+    const sub = allSubs[i];
+    const iso3 = (sub?.iso3 || '').trim().toLowerCase();
+    if (!iso3) continue;
+    const cldrCode = iso3Map[iso3] || (languages.languages[iso3] ? iso3 : '');
+    if (cldrCode) {
+      const weight = Math.max(1000, sub.population || 0) + (sub === group ? 5e9 : 0);
+      addCode(cldrCode, weight);
+    }
+  }
+
+  // Fallback exact name match when ISO 639-3 metadata is absent (e.g. GeoEPR / Native Land)
+  if (scores.size === 0 && languages.languagesList) {
+    const candidates = new Set();
+    const addCandidate = raw => {
+      if (!raw) return;
+      const clean = raw.toLowerCase().replace(/\s+peoples?$/i, '').trim();
+      if (clean.length >= 3) {
+        candidates.add(clean);
+        if (clean.endsWith('s') && clean.length > 4) candidates.add(clean.slice(0, -1));
+      }
+    };
+    addCandidate(guide?.name);
+    addCandidate(group?.name);
+    for (const lang of languages.languagesList) {
+      const n = lang.name.toLowerCase();
+      if (candidates.has(n)) {
+        addCode(lang.code, 1e6 + (lang.countryCount || 0) * 100);
+      }
+    }
+  }
+
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([code]) => {
+      const info = languages.languages[code];
+      return {
+        code: info.code,
+        name: info.name,
+        family: info.family,
+        color: info.color,
+        countryCount: info.countryCount || 0,
+      };
+    });
+}
+
 export function buildEthnoDossier({
   guideId = '',
   group = null,
   dataset = null,
   genome = null,
+  languages = null,
 }) {
   const index = getDatasetUmbrellaIndex(dataset);
 
@@ -419,6 +491,13 @@ export function buildEthnoDossier({
         color: index.guideAggregates.get(rg.id)?.color || rg.color || '#d9823b',
       }));
 
+    const relatedLanguages = resolveRelatedLanguages({
+      guide: resolvedGuide,
+      subgroups: agg.subgroups,
+      group,
+      languages,
+    });
+
     return {
       isUmbrella: true,
       isFilled: resolvedGuide.isFilled,
@@ -448,6 +527,7 @@ export function buildEthnoDossier({
       anchorCx: anchorX,
       anchorCz: anchorZ,
       nearbyGenome,
+      relatedLanguages,
       relatedPeoples: related,
     };
   }
@@ -466,6 +546,13 @@ export function buildEthnoDossier({
     .slice(0, 8)
     .map(({ gid }) => hydrateGroup(gid, dataset))
     .filter(Boolean);
+
+  const relatedLanguages = resolveRelatedLanguages({
+    guide: null,
+    subgroups: [group],
+    group,
+    languages,
+  });
 
   return {
     isUmbrella: false,
@@ -497,6 +584,7 @@ export function buildEthnoDossier({
     anchorCx: group.cx,
     anchorCz: group.cz,
     nearbyGenome,
+    relatedLanguages,
     relatedPeoples: [],
     sameFamilyPeers,
   };

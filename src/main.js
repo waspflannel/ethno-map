@@ -760,6 +760,9 @@ async function start() {
       setKnowledgeOpen(false);
       viewPopulationInGenome(popIdx);
     },
+    onOpenLanguageGuide(langCode) {
+      if (langCode) languageInfoPanel.openLanguage(langCode);
+    },
   });
 
   const knowledgeOverlay = createKnowledgeOverlay({
@@ -789,6 +792,23 @@ async function start() {
     onFilterChange(nextFilter) {
       ethnoFilter = { familyIdx: -1, groupId: 0, groupIds: null, ...nextFilter };
       ethnoSidebar.setFilter(ethnoFilter);
+      if (ethnoFilter.familyIdx >= 0 && ethnoLayer) {
+        selFocusId = 0;
+        resetFocusUniforms();
+        const fam = ethnoLayer.dataset.families[ethnoFilter.familyIdx];
+        if (fam) {
+          const count = fam.groups || 0;
+          const unit = ethnoLayer.dataset.meta?.isIndigenous
+            ? (count === 1 ? 'territory' : 'territories')
+            : (count === 1 ? 'group' : 'groups');
+          hud.setSelectedCountry({
+            name: `${fam.name} · ${count.toLocaleString()} ${unit}`,
+            hexColor: fam.color,
+          });
+        }
+      } else if (!selFocusId && !ethnoFilter.groupId && !(ethnoFilter.groupIds && ethnoFilter.groupIds.size > 0)) {
+        hud.setSelectedCountry(null);
+      }
       syncTerrainEthno();
       triggerModeWave();
     },
@@ -1412,6 +1432,7 @@ async function start() {
   ethnoInfoPanel.setContext({
     dataset: ethnoLayer.dataset,
     genome,
+    languages,
   });
 
   genomeOverlay = createGenomeOverlay({

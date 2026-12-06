@@ -258,7 +258,6 @@ export function createKnowledgeOverlay({
       const countEl = btn.querySelector('.k-tab-count');
       if (countEl) {
         if (scope === 'umbrella') countEl.textContent = String(ethnoCatalog.curated.length);
-        else if (scope === 'filled') countEl.textContent = String(ethnoCatalog.filledCount);
         else countEl.textContent = ethnoCatalog.mapped.length.toLocaleString();
       }
     }
@@ -270,7 +269,6 @@ export function createKnowledgeOverlay({
 
     if (ethnoFilters.scope !== 'mapped') {
       const list = ethnoCatalog.curated.filter(item => {
-        if (ethnoFilters.scope === 'filled' && !item.isFilled) return false;
         if (ethnoFilters.region && item.region !== ethnoFilters.region) return false;
         if (hasQuery && !item.searchBlob.includes(q)) return false;
         return true;
@@ -325,21 +323,18 @@ export function createKnowledgeOverlay({
     if (ethnoResultCountEl) {
       const unit = ethnoFilters.scope === 'mapped'
         ? (items.length === 1 ? 'mapped group' : 'mapped groups')
-        : (items.length === 1 ? 'umbrella people' : 'umbrella peoples');
+        : (items.length === 1 ? 'people' : 'peoples');
       ethnoResultCountEl.textContent = q
         ? `${items.length.toLocaleString()} ${unit} matching “${q}”`
         : `${items.length.toLocaleString()} ${unit}`;
     }
 
     if (items.length === 0) {
-      const emptySub = ethnoFilters.scope === 'filled'
-        ? 'No entries have text or images filled in yet inside public/ethno/ethno_guides.json.'
-        : 'Try clearing the search query or switching to Umbrella Peoples.';
       ethnoGridEl.innerHTML = `
         <div class="k-empty-state">
           <p class="k-empty-title">No peoples match the current filters.</p>
-          <p class="k-empty-sub">${escapeHtml(emptySub)}</p>
-          <button type="button" class="k-btn-secondary" data-reset-ethno-filters>Show all umbrella peoples</button>
+          <p class="k-empty-sub">Try clearing the search query or switching to Peoples Guides.</p>
+          <button type="button" class="k-btn-secondary" data-reset-ethno-filters>Show all peoples guides</button>
         </div>
       `;
       if (ethnoLoadMoreWrapEl) ethnoLoadMoreWrapEl.hidden = true;
@@ -447,8 +442,8 @@ export function createKnowledgeOverlay({
       const layerName = ethnoDataset?.meta?.shortTitle || ethnoDataset?.meta?.title || 'Ethno-Map';
       const mappedTotal = ethnoCatalog.mapped.length;
       ethnoMetaEl.textContent = mappedTotal > 0
-        ? `${ethnoCatalog.curated.length} umbrella entries in ethno_guides.json (${ethnoCatalog.filledCount} filled in) · ${mappedTotal.toLocaleString()} mapped groups in ${layerName}`
-        : `${ethnoCatalog.curated.length} umbrella entries in public/ethno/ethno_guides.json`;
+        ? `${ethnoCatalog.curated.length} peoples guides · ${mappedTotal.toLocaleString()} mapped groups in ${layerName}`
+        : `${ethnoCatalog.curated.length} peoples guides`;
     }
     populateEthnoSelects();
     updateEthnoScopeCounts();

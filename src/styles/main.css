@@ -122,10 +122,12 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
   overflow: hidden;
   min-height: 0;
 }
+#ethno-active-filter-wrap,
 #genome-active-filter-wrap,
 #languages-active-filter-wrap {
   margin-top: -7px;
 }
+#ethno-active-filter-wrap.is-open,
 #genome-active-filter-wrap.is-open,
 #languages-active-filter-wrap.is-open {
   margin-top: 0;
@@ -299,6 +301,7 @@ body.app-ready .ui-chrome { transition-delay: 0s; }
     visibility 0s linear 0.28s;
   will-change: transform, opacity;
 }
+#ethno-drawer,
 #genome-drawer,
 #languages-drawer {
   overflow: visible;
@@ -685,7 +688,8 @@ body.drawer-open #inspector-drawer {
   color: #cbb7d8;
 }
 
-/* Genome & Languages search & active filter */
+/* Ethno, Genome & Languages search & active filter */
+.ethno-search-section,
 .genome-search-section,
 .languages-search-section { position: relative; }
 .ethno-search-wrap {
@@ -1063,10 +1067,11 @@ body.drawer-open #inspector-drawer {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  pointer-events: none;
 }
-.sources-control .panel { position: static; }
 .sources-btn {
+  position: static;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1086,6 +1091,9 @@ body.drawer-open #inspector-drawer {
   outline: none;
 }
 .sources-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
   width: 288px;
   max-width: calc(100vw - 36px);
   padding: 12px 14px;
